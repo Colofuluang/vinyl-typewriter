@@ -5,7 +5,7 @@ import {
 } from "@/lib/pianoSongs";
 
 export const JIANPU_MIN_NOTES = 4;
-export const JIANPU_MAX_NOTES = 80;
+export const JIANPU_MAX_NOTES = 120;
 
 const JIANPU_TO_MIDI: Readonly<Record<string, number>> = Object.fromEntries(
   ALL_PIANO_KEYS.map((k) => [k.jianpu, k.midi])
@@ -61,7 +61,7 @@ export type JianpuParseResult =
  * 纯前端零延迟简谱解析器：
  * - 支持中音 `1~7`（A~J）、高音 `1' / 1+ / '1 / +1`（Q~U）、低音 `1. / 1- / .1 / -1`（Z~M）
  * - 支持休止符 `0` 与独立延音线 `-`（平滑延长前一音符在示范试听中的停顿/时值）
- * - 限制 4~80 音符（超出 80 音自动截取前 80 音，保证跟弹体验流畅）
+ * - 限制 4~120 音符（超出 120 音自动截取前 120 音，保证跟弹体验流畅）
  */
 export function parseJianpuToSong(raw: string): JianpuParseResult {
   const normalized = normalizeJianpuInput(raw);
