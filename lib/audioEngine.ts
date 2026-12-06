@@ -5,7 +5,13 @@
  * Voice Nodes -> voiceBus (GainNode) -> warmthFilter (Low-Pass)
  *   -> limiter (DynamicsCompressorNode) -> masterGain (静音/主音量平滑控制)
  *   -> destination
+ *
+ * 环境底噪链路：
+ * Ambient Nodes -> ambientGain (底噪开关/主题淡入淡出) -> masterGain -> destination
+ * （主静音触发时，masterGain 平滑归零，按键声与环境底噪同步静音）
  */
+
+export type ThemeId = "vinyl" | "rain" | "tape";
 
 export type KeySoundType = "note" | "kick" | "scratch" | "chime" | "shaker";
 
@@ -20,8 +26,10 @@ export interface KeyAudioInput {
 
 export interface KeySoundResult {
   type: KeySoundType;
-  /** 横向归一化位置 (0 ~ 1)，便于后续扩展光晕与声像 */
+  /** 横向归一化位置 (0 ~ 1) */
   normalizedX: number;
+  /** 相对音高比例 (0 = 最低音偏暖橙, 1 = 最高音偏奶油白) */
+  pitchRatio: number;
   frequency?: number;
 }
 
@@ -32,6 +40,13 @@ interface LetterKeyLayout {
   x: number;
   /** 行亮度系数：上排略亮，下排更柔和 */
   brightness: number;
+}
+
+interface AmbientGraph {
+  theme: ThemeId;
+  gain: GainNode;
+  sources: AudioScheduledSourceNode[];
+  nodes: AudioNode[];
 }
 
 /**
@@ -147,8 +162,14 @@ class VinylAudioEngine {
   private voiceBus: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private crackleBuffer: AudioBuffer | null = null;
+
+  private activeAmbient: AmbientGraph | null = null;
 
   private muted = false;
+  private ambientEnabled = true;
+  private theme: ThemeId = "vinyl";
   private masterVolume = DEFAULT_MASTER_VOLUME;
 
   /**
@@ -164,7 +185,7 @@ class VinylAudioEngine {
 
     const ctx = new AudioCtx();
 
-    // 1. 汇流总线
+    // 1. 按键汇流总线
     const voiceBus = ctx.createGain();
     voiceBus.gain.value = 0.88;
 
@@ -182,7 +203,7 @@ class VinylAudioEngine {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.14;
 
-    // 4. 主音量与静音控制节点
+    // 4. 主音量与静音控制节点（按键与环境底噪统一汇入，静音时同步归零）
     const masterGain = ctx.createGain();
     masterGain.gain.value = this.muted ? 0 : this.masterVolume;
 
@@ -195,19 +216,20 @@ class VinylAudioEngine {
     this.voiceBus = voiceBus;
     this.masterGain = masterGain;
     this.noiseBuffer = this.createNoiseBuffer(ctx, 1.0);
+    this.pinkNoiseBuffer = this.createPinkNoiseBuffer(ctx, 4.0);
+    this.crackleBuffer = this.createVinylCrackleBuffer(ctx, 4.0);
 
     return ctx;
   }
 
   /**
-   * 预生成 1 秒柔和粉红/白噪混合缓冲区，供黑胶搓盘声与轻沙锤复用
+   * 预生成 1 秒柔和噪底，供黑胶搓盘声与轻沙锤复用
    */
   private createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
     const sampleCount = Math.floor(ctx.sampleRate * durationSec);
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
     const data = buffer.getChannelData(0);
 
-    // 轻度一阶低通平滑，比生硬白噪更像胶片/黑胶自然质感
     let last = 0;
     for (let i = 0; i < sampleCount; i++) {
       const white = Math.random() * 2 - 1;
@@ -218,20 +240,126 @@ class VinylAudioEngine {
   }
 
   /**
-   * 在首次用户交互时解锁并恢复 AudioContext
+   * 预生成 4 秒粉红噪声缓冲（Paul Kellet 滤波，高频自然滚降，彻底避免刺耳白噪）
+   */
+  private createPinkNoiseBuffer(
+    ctx: AudioContext,
+    durationSec: number
+  ): AudioBuffer {
+    const sampleCount = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+
+    for (let i = 0; i < sampleCount; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.969 * b2 + white * 0.153852;
+      b3 = 0.8665 * b3 + white * 0.3104856;
+      b4 = 0.55 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.016898;
+      const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+      b6 = white * 0.115926;
+      data[i] = Math.max(-1, Math.min(1, pink));
+    }
+
+    // 首尾 40ms 平滑交叉淡化，确保无缝循环无接缝咔哒声
+    const fadeSamples = Math.min(Math.floor(ctx.sampleRate * 0.04), sampleCount / 4);
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = i / fadeSamples;
+      const endIdx = sampleCount - fadeSamples + i;
+      data[endIdx] = data[endIdx] * (1 - t) + data[i] * t;
+    }
+
+    return buffer;
+  }
+
+  /**
+   * 预生成 4 秒极稀疏的黑胶微尘颗粒缓冲（仅少量克制的柔和噼啪声）
+   */
+  private createVinylCrackleBuffer(
+    ctx: AudioContext,
+    durationSec: number
+  ): AudioBuffer {
+    const sampleCount = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    const tickCount = 14;
+    for (let t = 0; t < tickCount; t++) {
+      const pos = Math.floor(Math.random() * (sampleCount - 48));
+      const amp = (0.18 + Math.random() * 0.32) * (Math.random() > 0.5 ? 1 : -1);
+      const decayLen = 10 + Math.floor(Math.random() * 18);
+      for (let j = 0; j < decayLen; j++) {
+        const env = Math.exp(-j / (decayLen * 0.28));
+        data[pos + j] += amp * env * (0.65 + Math.random() * 0.35);
+      }
+    }
+
+    return buffer;
+  }
+
+  /**
+   * 在首次用户交互时解锁并恢复 AudioContext，必要时柔和启动环境底噪
    */
   public unlock(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+
     if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {
-        // 浏览器策略阻止时静默忽略，等待下一次交互恢复
-      });
+      void ctx
+        .resume()
+        .then(() => {
+          this.syncAmbientState();
+        })
+        .catch(() => {
+          // 浏览器策略阻止时静默忽略，等待下一次交互恢复
+        });
+    } else {
+      this.syncAmbientState();
     }
   }
 
   /**
-   * 联动页面顶部音量开关（使用指数平滑过渡，切换无爆音）
+   * 切换 3 套复古音色与环境底噪主题
+   */
+  public setTheme(theme: ThemeId): void {
+    if (this.theme === theme) return;
+    this.theme = theme;
+    if (this.ctx && this.ctx.state === "running") {
+      this.syncAmbientState();
+    }
+  }
+
+  public getTheme(): ThemeId {
+    return this.theme;
+  }
+
+  /**
+   * 环境底噪独立开关（主静音开启时仍保持静音，取消静音后恢复）
+   */
+  public setAmbientEnabled(enabled: boolean): void {
+    this.ambientEnabled = enabled;
+    if (enabled && !this.muted) {
+      this.unlock();
+    }
+    this.syncAmbientState();
+  }
+
+  public isAmbientEnabled(): boolean {
+    return this.ambientEnabled;
+  }
+
+  /**
+   * 联动页面顶部音量开关（使用指数平滑过渡，按键与底噪同步静音且无爆音）
    */
   public setMuted(muted: boolean): void {
     this.muted = muted;
@@ -243,7 +371,9 @@ class VinylAudioEngine {
     const now = this.ctx.currentTime;
     const targetGain = muted ? 0 : this.masterVolume;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(targetGain, now, 0.015);
+    this.masterGain.gain.setTargetAtTime(targetGain, now, 0.018);
+
+    this.syncAmbientState();
   }
 
   public isMuted(): boolean {
@@ -251,8 +381,265 @@ class VinylAudioEngine {
   }
 
   /**
+   * 根据当前主题、底噪开关与静音状态平滑启停/切换环境底噪
+   */
+  private syncAmbientState(): void {
+    if (!this.ctx || !this.masterGain) return;
+
+    const shouldPlay =
+      this.ambientEnabled && !this.muted && this.ctx.state === "running";
+
+    if (!shouldPlay) {
+      this.stopAmbientGraph(0.24);
+      return;
+    }
+
+    if (this.activeAmbient && this.activeAmbient.theme === this.theme) {
+      return;
+    }
+
+    // 柔和淡出旧主题底噪并淡入新主题底噪
+    this.stopAmbientGraph(0.28);
+    this.startAmbientGraph(this.theme);
+  }
+
+  /**
+   * 构建指定主题的极克制滤波环境底噪
+   */
+  private startAmbientGraph(theme: ThemeId): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.pinkNoiseBuffer ||
+      !this.crackleBuffer
+    ) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const ambientGain = ctx.createGain();
+    ambientGain.gain.setValueAtTime(0.0001, now);
+    ambientGain.connect(this.masterGain);
+
+    const sources: AudioScheduledSourceNode[] = [];
+    const nodes: AudioNode[] = [ambientGain];
+
+    if (theme === "vinyl") {
+      // 深夜黑胶：暖厚低通唱盘底噪 + 极稀疏轻柔微尘颗粒
+      const baseNoise = ctx.createBufferSource();
+      baseNoise.buffer = this.pinkNoiseBuffer;
+      baseNoise.loop = true;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(110, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(1250, now);
+      lp.Q.setValueAtTime(0.55, now);
+
+      const baseGain = ctx.createGain();
+      baseGain.gain.setValueAtTime(0.018, now);
+
+      baseNoise.connect(hp);
+      hp.connect(lp);
+      lp.connect(baseGain);
+      baseGain.connect(ambientGain);
+
+      const crackle = ctx.createBufferSource();
+      crackle.buffer = this.crackleBuffer;
+      crackle.loop = true;
+
+      const crackleBp = ctx.createBiquadFilter();
+      crackleBp.type = "bandpass";
+      crackleBp.frequency.setValueAtTime(1650, now);
+      crackleBp.Q.setValueAtTime(1.1, now);
+
+      const crackleGain = ctx.createGain();
+      crackleGain.gain.setValueAtTime(0.022, now);
+
+      crackle.connect(crackleBp);
+      crackleBp.connect(crackleGain);
+      crackleGain.connect(ambientGain);
+
+      baseNoise.start(now, Math.random() * 2);
+      crackle.start(now, Math.random() * 2);
+
+      sources.push(baseNoise, crackle);
+      nodes.push(hp, lp, baseGain, crackleBp, crackleGain);
+    } else if (theme === "rain") {
+      // 雨夜留声：窗外远处细雨低通铺底 + 极慢呼吸感中频雨幕
+      const rainBase = ctx.createBufferSource();
+      rainBase.buffer = this.pinkNoiseBuffer;
+      rainBase.loop = true;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(170, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(860, now);
+      lp.Q.setValueAtTime(0.45, now);
+
+      const baseGain = ctx.createGain();
+      baseGain.gain.setValueAtTime(0.026, now);
+
+      rainBase.connect(hp);
+      hp.connect(lp);
+      lp.connect(baseGain);
+      baseGain.connect(ambientGain);
+
+      // 第二层极轻窗面细雨起伏
+      const mist = ctx.createBufferSource();
+      mist.buffer = this.pinkNoiseBuffer;
+      mist.loop = true;
+
+      const mistBp = ctx.createBiquadFilter();
+      mistBp.type = "bandpass";
+      mistBp.frequency.setValueAtTime(1280, now);
+      mistBp.Q.setValueAtTime(0.8, now);
+
+      const lfo = ctx.createOscillator();
+      lfo.type = "sine";
+      lfo.frequency.setValueAtTime(0.13, now);
+
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.setValueAtTime(190, now);
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(mistBp.frequency);
+
+      const mistGain = ctx.createGain();
+      mistGain.gain.setValueAtTime(0.0085, now);
+
+      mist.connect(mistBp);
+      mistBp.connect(mistGain);
+      mistGain.connect(ambientGain);
+
+      rainBase.start(now, Math.random() * 2);
+      mist.start(now, Math.random() * 2);
+      lfo.start(now);
+
+      sources.push(rainBase, mist, lfo);
+      nodes.push(hp, lp, baseGain, mistBp, lfoDepth, mistGain);
+    } else {
+      // 午后磁带：温和中频磁带沙沙声 + 极微弱低频走带暖感
+      const hiss = ctx.createBufferSource();
+      hiss.buffer = this.pinkNoiseBuffer;
+      hiss.loop = true;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(280, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(1750, now);
+      lp.Q.setValueAtTime(0.6, now);
+
+      const hissGain = ctx.createGain();
+      hissGain.gain.setValueAtTime(0.015, now);
+
+      hiss.connect(hp);
+      hp.connect(lp);
+      lp.connect(hissGain);
+      hissGain.connect(ambientGain);
+
+      // 极微弱暖机走带呼吸感
+      const motor = ctx.createBufferSource();
+      motor.buffer = this.pinkNoiseBuffer;
+      motor.loop = true;
+
+      const motorBp = ctx.createBiquadFilter();
+      motorBp.type = "bandpass";
+      motorBp.frequency.setValueAtTime(150, now);
+      motorBp.Q.setValueAtTime(2.2, now);
+
+      const motorGain = ctx.createGain();
+      motorGain.gain.setValueAtTime(0.011, now);
+
+      motor.connect(motorBp);
+      motorBp.connect(motorGain);
+      motorGain.connect(ambientGain);
+
+      hiss.start(now, Math.random() * 2);
+      motor.start(now, Math.random() * 2);
+
+      sources.push(hiss, motor);
+      nodes.push(hp, lp, hissGain, motorBp, motorGain);
+    }
+
+    // 柔和淡入，避免突兀感
+    ambientGain.gain.linearRampToValueAtTime(1.0, now + 0.45);
+
+    this.activeAmbient = {
+      theme,
+      gain: ambientGain,
+      sources,
+      nodes,
+    };
+  }
+
+  private stopAmbientGraph(fadeSec: number): void {
+    const graph = this.activeAmbient;
+    if (!graph || !this.ctx) return;
+    this.activeAmbient = null;
+
+    const now = this.ctx.currentTime;
+    const stopAt = now + fadeSec + 0.04;
+
+    try {
+      graph.gain.gain.cancelScheduledValues(now);
+      graph.gain.gain.setValueAtTime(
+        Math.max(graph.gain.gain.value, 0.0001),
+        now
+      );
+      graph.gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+    } catch {
+      // 忽略已断开节点的调度异常
+    }
+
+    for (const src of graph.sources) {
+      try {
+        src.stop(stopAt);
+      } catch {
+        // 忽略已停止的源
+      }
+    }
+
+    const cleanupDelay = Math.ceil((fadeSec + 0.08) * 1000);
+    window.setTimeout(() => {
+      for (const src of graph.sources) {
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      for (const node of graph.nodes) {
+        try {
+          node.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    }, cleanupDelay);
+  }
+
+  /**
+   * 页面卸载时清理持续运行的环境底噪节点
+   */
+  public disposeAmbient(): void {
+    this.stopAmbientGraph(0.05);
+  }
+
+  /**
    * 统一的键盘事件发声入口
    * 优先使用物理键位 e.code，兼容 macOS 中文拼音输入法（e.key === "Process"）
+   * 即使静音状态也会返回 KeySoundResult，保证 Canvas 暖光反馈在静音时同样灵动
    */
   public triggerKey(input: KeyAudioInput): KeySoundResult | null {
     // 忽略 Cmd / Ctrl / Alt 组合快捷键以及长按重复触发
@@ -271,10 +658,12 @@ class VinylAudioEngine {
 
     if (letterLayout) {
       const freq = PENTATONIC_FREQS[letterLayout.noteIndex];
-      this.playElectricPianoNote(freq, letterLayout.x, letterLayout.brightness);
+      const pitchRatio = letterLayout.noteIndex / (PENTATONIC_FREQS.length - 1);
+      this.playThemeNote(freq, letterLayout.x, letterLayout.brightness);
       return {
         type: "note",
         normalizedX: letterLayout.x,
+        pitchRatio,
         frequency: freq,
       };
     }
@@ -282,31 +671,34 @@ class VinylAudioEngine {
     // 2. Space -> 柔和低频底鼓
     if (code === "Space" || key === " ") {
       this.playSoftKick();
-      return { type: "kick", normalizedX: 0.5 };
+      return { type: "kick", normalizedX: 0.5, pitchRatio: 0.12 };
     }
 
     // 3. Backspace -> 轻柔黑胶倒转搓盘声
     if (code === "Backspace" || key === "Backspace") {
       this.playVinylScratch();
-      return { type: "scratch", normalizedX: 0.88 };
+      return { type: "scratch", normalizedX: 0.86, pitchRatio: 0.25 };
     }
 
     // 4. Enter -> 温暖泛音
     if (code === "Enter" || code === "NumpadEnter" || key === "Enter") {
       this.playHarmonicChime();
-      return { type: "chime", normalizedX: 0.84 };
+      return { type: "chime", normalizedX: 0.78, pitchRatio: 0.92 };
     }
 
     // 5. 数字与标点 -> 轻沙锤
     const isShaker =
       SHAKER_CODES.has(code) ||
-      (key.length === 1 &&
-        /^[0-9\p{P}\p{S}]$/u.test(key));
+      (key.length === 1 && /^[0-9\p{P}\p{S}]$/u.test(key));
 
     if (isShaker) {
       const normalizedX = this.estimateShakerX(code);
       this.playSoftShaker(normalizedX);
-      return { type: "shaker", normalizedX };
+      return {
+        type: "shaker",
+        normalizedX,
+        pitchRatio: Math.min(1, Math.max(0.25, normalizedX)),
+      };
     }
 
     return null;
@@ -316,7 +708,9 @@ class VinylAudioEngine {
     if (code.startsWith("Digit")) {
       const digit = Number(code.slice(5));
       if (!Number.isNaN(digit)) {
-        return digit === 0 ? 0.92 : Math.min(0.95, Math.max(0.08, digit * 0.095));
+        return digit === 0
+          ? 0.92
+          : Math.min(0.95, Math.max(0.08, digit * 0.095));
       }
     }
     return 0.72;
@@ -330,7 +724,6 @@ class VinylAudioEngine {
 
     if (typeof this.ctx.createStereoPanner === "function") {
       const panner = this.ctx.createStereoPanner();
-      // 控制在 -0.32 ~ +0.32 之间，既有空间宽度又不会偏耳
       panner.pan.value = (normalizedX - 0.5) * 0.64;
       node.connect(panner);
       panner.connect(this.voiceBus);
@@ -342,7 +735,27 @@ class VinylAudioEngine {
   }
 
   /**
-   * A-Z：温暖柔和的 Lo-Fi 电钢琴（正弦波 + 轻微失谐三角波 + 柔和低通包络）
+   * 按当前主题分发 A-Z 音色：
+   * - vinyl: 温暖电钢琴 (Rhodes)
+   * - rain: 柔音毛毡钢琴 (Felt Piano)
+   * - tape: 柔和模拟合成器 Pad (Warm Tape Pad)
+   */
+  private playThemeNote(
+    freq: number,
+    normalizedX: number,
+    brightness: number
+  ): void {
+    if (this.theme === "rain") {
+      this.playFeltPianoNote(freq, normalizedX, brightness);
+    } else if (this.theme === "tape") {
+      this.playTapePadNote(freq, normalizedX, brightness);
+    } else {
+      this.playElectricPianoNote(freq, normalizedX, brightness);
+    }
+  }
+
+  /**
+   * 主题 1（深夜黑胶）：温暖柔和的 Lo-Fi 电钢琴
    */
   private playElectricPianoNote(
     freq: number,
@@ -355,13 +768,10 @@ class VinylAudioEngine {
     const ctx = this.ctx;
     const now = ctx.currentTime;
 
-    // 轻微力度随机化，让连打听感自然灵动
     const humanize = 0.92 + Math.random() * 0.16;
     const peakGain = 0.21 * humanize;
-    // 低音略长，高音略收紧
     const decayTime = 0.72 - normalizedX * 0.18;
 
-    // 1. 正弦波主音（温暖浑厚基频）
     const sineOsc = ctx.createOscillator();
     sineOsc.type = "sine";
     sineOsc.frequency.setValueAtTime(freq, now);
@@ -369,7 +779,6 @@ class VinylAudioEngine {
     const sineGain = ctx.createGain();
     sineGain.gain.setValueAtTime(0.72, now);
 
-    // 2. 三角波谐波层（微失谐 +2.5 cents 营造复古电钢温暖厚度）
     const triOsc = ctx.createOscillator();
     triOsc.type = "triangle";
     triOsc.frequency.setValueAtTime(freq, now);
@@ -378,7 +787,6 @@ class VinylAudioEngine {
     const triGain = ctx.createGain();
     triGain.gain.setValueAtTime(0.24, now);
 
-    // 3. 极轻二次泛音（模拟电钢音叉击弦瞬态，快速衰减，绝不尖锐）
     const tineOsc = ctx.createOscillator();
     tineOsc.type = "sine";
     tineOsc.frequency.setValueAtTime(freq * 2, now);
@@ -388,7 +796,6 @@ class VinylAudioEngine {
     tineGain.gain.linearRampToValueAtTime(0.075, now + 0.006);
     tineGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
 
-    // 4. 低通滤波器（带包络下滑，做出 Rhodes 般的丝滑暖感）
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
     filter.Q.setValueAtTime(0.85, now);
@@ -397,7 +804,6 @@ class VinylAudioEngine {
     filter.frequency.setValueAtTime(startCutoff, now);
     filter.frequency.exponentialRampToValueAtTime(endCutoff, now + 0.28);
 
-    // 5. 平滑振幅包络（柔和起音防咔哒声，指数自然衰减）
     const envGain = ctx.createGain();
     envGain.gain.setValueAtTime(0.0001, now);
     envGain.gain.linearRampToValueAtTime(peakGain, now + 0.012);
@@ -438,6 +844,176 @@ class VinylAudioEngine {
   }
 
   /**
+   * 主题 2（雨夜留声）：亲密柔和的毛毡弱音钢琴 (Felt Piano)
+   */
+  private playFeltPianoNote(
+    freq: number,
+    normalizedX: number,
+    brightness: number
+  ): void {
+    this.unlock();
+    if (this.muted || !this.ctx || !this.voiceBus) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const humanize = 0.9 + Math.random() * 0.16;
+    const peakGain = 0.2 * humanize;
+    const decayTime = 0.92 - normalizedX * 0.2;
+
+    // 1. 纯净正弦基频（像加了毛毡弱音踏板的温润琴弦）
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = "sine";
+    bodyOsc.frequency.setValueAtTime(freq, now);
+
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0.84, now);
+
+    // 2. 极柔二次泛音（快速衰减，营造柔和木质琴锤触感）
+    const overtoneOsc = ctx.createOscillator();
+    overtoneOsc.type = "sine";
+    overtoneOsc.frequency.setValueAtTime(freq * 2, now);
+    overtoneOsc.detune.setValueAtTime(-1.8, now);
+
+    const overtoneGain = ctx.createGain();
+    overtoneGain.gain.setValueAtTime(0.0001, now);
+    overtoneGain.gain.linearRampToValueAtTime(0.14, now + 0.015);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+
+    // 3. 更低沉柔和的低通滤波器（弱化高频尖刺，雨夜氛围更静谧）
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.Q.setValueAtTime(0.55, now);
+    const startCutoff = Math.min(1800, Math.max(540, freq * 2.5 * brightness));
+    const endCutoff = Math.max(320, freq * 1.25);
+    filter.frequency.setValueAtTime(startCutoff, now);
+    filter.frequency.exponentialRampToValueAtTime(endCutoff, now + 0.36);
+
+    const envGain = ctx.createGain();
+    envGain.gain.setValueAtTime(0.0001, now);
+    envGain.gain.linearRampToValueAtTime(peakGain, now + 0.018);
+    envGain.gain.exponentialRampToValueAtTime(peakGain * 0.48, now + 0.18);
+    envGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime);
+
+    bodyOsc.connect(bodyGain);
+    overtoneOsc.connect(overtoneGain);
+    bodyGain.connect(filter);
+    overtoneGain.connect(filter);
+    filter.connect(envGain);
+
+    const panner = this.connectToBus(envGain, normalizedX);
+
+    const stopAt = now + decayTime + 0.05;
+    bodyOsc.start(now);
+    overtoneOsc.start(now);
+
+    bodyOsc.stop(stopAt);
+    overtoneOsc.stop(now + 0.28);
+
+    bodyOsc.onended = () => {
+      bodyOsc.disconnect();
+      overtoneOsc.disconnect();
+      bodyGain.disconnect();
+      overtoneGain.disconnect();
+      filter.disconnect();
+      envGain.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
+   * 主题 3（午后磁带）：微失谐柔和模拟合成器 Pad
+   */
+  private playTapePadNote(
+    freq: number,
+    normalizedX: number,
+    brightness: number
+  ): void {
+    this.unlock();
+    if (this.muted || !this.ctx || !this.voiceBus) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const humanize = 0.92 + Math.random() * 0.14;
+    const peakGain = 0.165 * humanize;
+    const decayTime = 0.96 - normalizedX * 0.16;
+
+    // 轻微模拟磁带音高漂移（Warm Detune Pair）
+    const drift = (Math.random() - 0.5) * 4;
+
+    const oscA = ctx.createOscillator();
+    oscA.type = "triangle";
+    oscA.frequency.setValueAtTime(freq, now);
+    oscA.detune.setValueAtTime(-5.5 + drift, now);
+
+    const oscB = ctx.createOscillator();
+    oscB.type = "triangle";
+    oscB.frequency.setValueAtTime(freq, now);
+    oscB.detune.setValueAtTime(6.0 + drift, now);
+
+    const subOsc = ctx.createOscillator();
+    subOsc.type = "sine";
+    subOsc.frequency.setValueAtTime(freq, now);
+
+    const oscAGain = ctx.createGain();
+    oscAGain.gain.setValueAtTime(0.36, now);
+
+    const oscBGain = ctx.createGain();
+    oscBGain.gain.setValueAtTime(0.36, now);
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.45, now);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.Q.setValueAtTime(0.95, now);
+    const startCutoff = Math.min(1650, Math.max(580, freq * 2.6 * brightness));
+    const endCutoff = Math.max(360, freq * 1.3);
+    filter.frequency.setValueAtTime(startCutoff * 0.72, now);
+    filter.frequency.linearRampToValueAtTime(startCutoff, now + 0.06);
+    filter.frequency.exponentialRampToValueAtTime(endCutoff, now + decayTime * 0.8);
+
+    const envGain = ctx.createGain();
+    envGain.gain.setValueAtTime(0.0001, now);
+    // 略微柔和的起音，营造磁带 Pad 的包裹感
+    envGain.gain.linearRampToValueAtTime(peakGain, now + 0.036);
+    envGain.gain.exponentialRampToValueAtTime(peakGain * 0.58, now + 0.26);
+    envGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime);
+
+    oscA.connect(oscAGain);
+    oscB.connect(oscBGain);
+    subOsc.connect(subGain);
+    oscAGain.connect(filter);
+    oscBGain.connect(filter);
+    subGain.connect(filter);
+    filter.connect(envGain);
+
+    const panner = this.connectToBus(envGain, normalizedX);
+
+    const stopAt = now + decayTime + 0.05;
+    oscA.start(now);
+    oscB.start(now);
+    subOsc.start(now);
+
+    oscA.stop(stopAt);
+    oscB.stop(stopAt);
+    subOsc.stop(stopAt);
+
+    oscA.onended = () => {
+      oscA.disconnect();
+      oscB.disconnect();
+      subOsc.disconnect();
+      oscAGain.disconnect();
+      oscBGain.disconnect();
+      subGain.disconnect();
+      filter.disconnect();
+      envGain.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
    * Space：柔和低频 Lo-Fi 底鼓（正弦频扫 + 240Hz 低通滤除硬敲击）
    */
   private playSoftKick(): void {
@@ -449,17 +1025,18 @@ class VinylAudioEngine {
 
     const osc = ctx.createOscillator();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(124, now);
+    const startFreq = this.theme === "rain" ? 112 : this.theme === "tape" ? 118 : 124;
+    osc.frequency.setValueAtTime(startFreq, now);
     osc.frequency.exponentialRampToValueAtTime(46, now + 0.095);
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(240, now);
+    filter.frequency.setValueAtTime(this.theme === "rain" ? 210 : 240, now);
     filter.Q.setValueAtTime(0.7, now);
 
     const envGain = ctx.createGain();
     envGain.gain.setValueAtTime(0.0001, now);
-    envGain.gain.linearRampToValueAtTime(0.38, now + 0.006);
+    envGain.gain.linearRampToValueAtTime(0.36, now + 0.006);
     envGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
 
     osc.connect(filter);
@@ -488,7 +1065,6 @@ class VinylAudioEngine {
     const now = ctx.currentTime;
     const duration = 0.145;
 
-    // 1. 滤波扫频摩擦层（模拟唱针倒滑黑胶沟槽）
     const noiseSource = ctx.createBufferSource();
     noiseSource.buffer = this.noiseBuffer;
 
@@ -507,7 +1083,6 @@ class VinylAudioEngine {
     noiseSource.connect(bandpass);
     bandpass.connect(noiseGain);
 
-    // 2. 极轻倒转音高上滑层（增加“搓盘”辨识度但克制不刺耳）
     const bodyOsc = ctx.createOscillator();
     bodyOsc.type = "triangle";
     bodyOsc.frequency.setValueAtTime(155, now);
@@ -581,7 +1156,7 @@ class VinylAudioEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(2600, now);
+    filter.frequency.setValueAtTime(this.theme === "rain" ? 2100 : 2600, now);
     filter.Q.setValueAtTime(0.6, now);
 
     rootOsc.connect(rootGain);
@@ -623,7 +1198,6 @@ class VinylAudioEngine {
 
     const bandpass = ctx.createBiquadFilter();
     bandpass.type = "bandpass";
-    // 轻微随机中心频率，让连续打数字/标点更有真实沙锤律动
     const centerFreq = 4100 + Math.random() * 1100;
     bandpass.frequency.setValueAtTime(centerFreq, now);
     bandpass.Q.setValueAtTime(1.5, now);

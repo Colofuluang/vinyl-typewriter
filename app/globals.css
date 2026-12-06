@@ -7,14 +7,67 @@
   --text-primary: #ede6d8;
   --text-secondary: #a89e8e;
   --text-muted: #766d61;
+  --accent-primary: #d49a6a;
   --accent-amber: #d49a6a;
   --accent-terracotta: #b86b52;
   --border-copper: #2e2a26;
+  --backdrop-glow: rgba(212, 154, 106, 0.055);
+  --backdrop-mid: rgba(28, 26, 24, 0.45);
+  --backdrop-edge: rgba(20, 19, 18, 0.96);
+  --groove-color: rgba(237, 230, 216, 0.018);
 
   --font-serif-stack: "Playfair Display", "Noto Serif SC", "Songti SC", "STSong",
     "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
   --font-mono-stack: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
     Monaco, Consolas, monospace;
+}
+
+/* 主题 1：深夜黑胶（默认） */
+[data-theme="vinyl"] {
+  --bg-base: #141312;
+  --bg-elevated: #1c1a18;
+  --bg-surface: #231f1b;
+  --text-primary: #ede6d8;
+  --text-secondary: #a89e8e;
+  --text-muted: #766d61;
+  --accent-primary: #d49a6a;
+  --border-copper: #2e2a26;
+  --backdrop-glow: rgba(212, 154, 106, 0.06);
+  --backdrop-mid: rgba(28, 26, 24, 0.45);
+  --backdrop-edge: rgba(20, 19, 18, 0.96);
+  --groove-color: rgba(237, 230, 216, 0.018);
+}
+
+/* 主题 2：雨夜留声（雾蓝暖灰底调，保持复古胶片克制感） */
+[data-theme="rain"] {
+  --bg-base: #131517;
+  --bg-elevated: #1a1d20;
+  --bg-surface: #202428;
+  --text-primary: #e7e8e4;
+  --text-secondary: #9ca5ab;
+  --text-muted: #6e777d;
+  --accent-primary: #9fb4c0;
+  --border-copper: #2a2f34;
+  --backdrop-glow: rgba(159, 180, 192, 0.065);
+  --backdrop-mid: rgba(24, 28, 32, 0.48);
+  --backdrop-edge: rgba(19, 21, 23, 0.96);
+  --groove-color: rgba(226, 232, 230, 0.016);
+}
+
+/* 主题 3：午后磁带（焦糖奶油暖棕底调） */
+[data-theme="tape"] {
+  --bg-base: #181512;
+  --bg-elevated: #211d18;
+  --bg-surface: #28221c;
+  --text-primary: #f0e8d9;
+  --text-secondary: #b1a390;
+  --text-muted: #7f7364;
+  --accent-primary: #d8a972;
+  --border-copper: #342d26;
+  --backdrop-glow: rgba(216, 169, 114, 0.075);
+  --backdrop-mid: rgba(34, 29, 24, 0.44);
+  --backdrop-edge: rgba(24, 21, 18, 0.96);
+  --groove-color: rgba(240, 232, 217, 0.02);
 }
 
 @theme inline {
@@ -37,22 +90,25 @@ body {
   color: var(--text-primary);
 }
 
-/* 复古黑胶同心圆底纹 + 暖光晕底色 */
+/* 复古黑胶同心圆底纹 + 暖光晕底色（随主题变量平滑微调） */
 .vinyl-backdrop {
   background-color: var(--bg-base);
   background-image: radial-gradient(
       circle at 50% 48%,
-      rgba(212, 154, 106, 0.055) 0%,
-      rgba(28, 26, 24, 0.45) 42%,
-      rgba(20, 19, 18, 0.96) 78%
+      var(--backdrop-glow) 0%,
+      var(--backdrop-mid) 42%,
+      var(--backdrop-edge) 78%
     ),
     repeating-radial-gradient(
       circle at 50% 50%,
-      rgba(237, 230, 216, 0.018) 0px,
-      rgba(237, 230, 216, 0.018) 1px,
+      var(--groove-color) 0px,
+      var(--groove-color) 1px,
       transparent 1px,
       transparent 11px
     );
+  transition:
+    background-color 450ms ease,
+    color 350ms ease;
 }
 
 /* 极淡胶片微颗粒层 */
