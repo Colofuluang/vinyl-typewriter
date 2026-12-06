@@ -1,8 +1,8 @@
 # 项目进度存档点 (PROGRESS.md)
 
 ## 当前状态
-- **当前阶段**：已完成 **Step 12（v2.1 完整十二平均律与左手和声曲库）** 与 **Step 13（v2.2 黑胶星轨律动琴房 Vinyl Orbit）** 并通过全部验收与 `npm run build` 零报错构建，**v2.2 黑胶星轨琴房阶段闭环交付**。
-- **下一步任务**：v2.2 已验证通过，等待下一步迭代指令或按需部署更新至 Vercel。
+- **当前阶段**：已完成 **Step 14（v3.0-A 全屏去框「穿越银河星空」星轨舞台与电影级星芒粒子渲染）** 并通过全部验收与 `npm run build` 零报错构建。
+- **下一步任务**：等待指令进入 **Step 15（v3.0-B 三合一原曲与长曲库升级：本地拖入 MP3 自动生成星轨 + 长版 AI 谱曲）**。
 
 ## 阶段进度
 - [x] 立项三问与视觉定调（复古胶片 / 黑胶温暖风）
@@ -20,23 +20,24 @@
 - [x] Step 11（v2.0-B）：自由简谱解析与 AI 定制教学乐谱（琴房顶部极简输入框与焦点/IME 防冲突及自动失焦、纯前端零延迟简谱解析器 `lib/jianpuParser.ts` 支持 4~80 音符跨三八度映射、DeepSeek `json_object` 定制谱曲路由 `app/api/compose-score/route.ts` 复用完整网安护栏与 21 白键严格校验及兜底慢板降级，已全部验收通过，v2.0 闭环）
 - [x] Step 12（v2.1）：完整十二平均律与左手和声曲库（解除白键限制支持真实黑键与左手伴奏和弦 `harmony`，`playPianoNote` 同步铺底温暖左手和弦并重构 6 首原汁原味带黑键/和声精选曲谱，已验收通过）
 - [x] Step 13（v2.2）：黑胶星轨律动琴房 Vinyl Orbit（`playPianoNote` 支持 `gainScale` 漏拍 `0.45` 柔声代奏，新增 `playOrbitPulse` 复古节拍心跳轻点；居中 `260×260px` Retina 黑胶星轨唱盘与连续时间轴、`4→3→2→1` 预备拍、任意字母/数字/空格键与盘面点击 `±220ms` 治愈踩拍及 `+180ms` 柔声不断流衔接，已验收通过）
+- [x] Step 14（v3.0-A）：全屏去框「穿越银河星空」星轨舞台与电影级星芒粒子渲染（模式视觉彻底解耦：琴房隐藏黑胶三主题胶囊、同心圆底纹、暖光画布与底部示波器，移除所有圆角卡片与硬边框，选曲/简谱输入/控制退为上下边缘极轻无框透明悬浮层；`100vw×100vh` Retina Canvas 离屏预渲染 `#050814~#0C1328` 深空渐变与克制星云雾光 + 3 层 `lighter` 视差星尘，Catmull-Rom 平滑样条铺展音高星轨与 32% 黄金位领航流星；命中 `±220ms` 触发多层次十字星芒耀斑 + 双层金/银蓝星环 + 24~36 颗带阻尼拖尾粒子（总上限 ≤ 180 颗）+ 星轨局部提亮与微呼吸光晕，漏拍 `+180ms` 仍保持 `0.45` 柔声不断流，写字模式与 `/api/press-vinyl` 零回归，已验收通过）
 
 ## 核心文件职责（开发过程中持续维护）
 | 文件路径 | 职责说明 |
 | :--- | :--- |
 | `Docs/PRD.md` | 产品需求、视觉规范、AI JSON Schema 与安全护栏 |
-| `Docs/PLAN.md` | 原子开发路线图（含 v1.1 / v1.2 / v2.0 / v2.1 / v2.2 迭代计划） |
+| `Docs/PLAN.md` | 原子开发路线图（含 v1.1 / v1.2 / v2.0 / v2.1 / v2.2 / v3.0 迭代计划） |
 | `Docs/PROGRESS.md` | 当前进度与文件地图（本文件） |
 | `README.md` | 项目精炼说明文档（项目亮点、热/冷路径分层架构、本地运行步骤与 Vercel 环境变量及 Analytics 配置指引） |
 | `.env.example` | 服务端环境变量模板（`DEEPSEEK_API_KEY`），`.gitignore` 忽略 `.env*` 并放行本模板 |
 | `package.json` | 项目配置（`vinyl-typewriter`）与 Next.js / Tailwind / `lucide-react` / `html-to-image` / `@vercel/analytics` 依赖 |
 | `app/layout.tsx` | 根布局、页面元信息、基础语言配置，以及 `@vercel/analytics/next` 的 `<Analytics />` 轻量埋点挂载 |
 | `app/globals.css` | 复古胶片三套主题（`vinyl` / `rain` / `tape`）配色变量、系统衬线/等宽字体兜底、黑胶同心圆底纹、胶片颗粒层、黑胶旋转与弹窗升起动画，以及硬件音符键帽平滑衰减动效 |
-| `app/page.tsx` | 主页面与顶部「写字 / 琴房」双模式切换调度（写字模式保留 Canvas 暖光背景、三套主题与底噪/静音联动、IME 防误触、节奏采集、12 句「深夜灵感签」、10 格五声音阶仪表条与「压制黑胶」`VinylCardModal` 流程；琴房模式切换渲染 `PianoRoom` 并无缝复用 `AnalogOscilloscope` 实时波形与暖光背景画布） |
+| `app/page.tsx` | 主页面与顶部「写字 / 琴房」双模式视觉解耦调度（写字模式完整保留黑胶同心圆底纹、Canvas 暖光背景、三套主题胶囊与底噪/静音联动、`AnalogOscilloscope` 示波器、IME 防误触、节奏采集、12 句「深夜灵感签」、10 格五声音阶仪表条与「压制黑胶」`VinylCardModal` 流程；切入琴房模式自动隐藏三主题胶囊、黑胶底纹/颗粒/暖光层与底部示波器，将顶部导航化作无框透明悬浮层并全屏挂载 `PianoRoom`） |
 | `app/api/compose-score/route.ts` | AI 定制教学谱服务端路由（原生 `fetch` 对接 DeepSeek `deepseek-chat` + `json_object` + `max_tokens: 500`；复用 2~120 字校验、尖括号转义 + `<user_music_request>` XML 防注入、单 IP 每日 10 次限流与 10 秒超时；严格校验 21 白键 MIDI 白名单、12~28 音符数与 65~108 BPM，异常平滑降级为兜底慢板《窗边夜雨小调》） |
 | `app/api/press-vinyl/route.ts` | AI 压片服务端路由（原生 `fetch` 对接 DeepSeek `deepseek-chat` + `json_object` + `max_tokens: 300`；实现 5~300 字与参数清洗、XML 标签隔离防 Prompt Injection、单 IP 每日 10 次限流、10 秒超时中断与异常兜底降级） |
 | `components/AnalogOscilloscope.tsx` | Retina 适配低开销复古模拟示波器（从 `audioEngine.getWaveformData()` 读取 `fftSize=512` 时域波形并做 128 点下采样与二次贝塞尔/时域平滑，随三套主题呈现克制暖色微光波形，静音/无声或切后台时平滑归于细直线并降频轮询） |
-| `components/PianoRoom.tsx` | 黑胶星轨律动琴房组件（Vinyl Orbit：顶部保留自由简谱/AI 定制琴谱输入框与焦点/IME 防冲突、定制谱 + 6 首精选曲目胶囊；居中 `260×260px` 高清 Retina 黑胶星轨唱盘以 `performance.now()` + `requestAnimationFrame` 驱动每圈 8 拍顺时针匀速公转，动态视窗渲染 `[-0.5, +6.5]` 拍音符刻点与和声微光环；支持 4 拍 `4→3→2→1` 呼吸预备拍、任意字母/数字/空格键（非输入框自动 `preventDefault()`）与点击盘面 `±220ms` 踩拍绽放暖光波纹、`+180ms` 漏拍 `0.45` 柔声代奏不断流；底部极简控制栏仅留「开始/暂停」「示范试听」「重来」「节拍心跳」，卸载或切回写字模式彻底清理动画帧） |
+| `components/PianoRoom.tsx` | 全屏去框「穿越银河星空」星轨琴房组件（`100vw×100vh` Retina Canvas 离屏预渲染 `#050814~#0C1328` 深空渐变与克制斜向星云雾光 + 3 层 `lighter` 视差星尘；Catmull-Rom 样条按时间与音高连接发光星轨，领航流星稳驻左侧 32% 黄金位沿曲线平滑穿行，和声重拍星更大更亮带十字星芒；支持 4 拍悬浮 `4→3→2→1` 预备拍、任意字母/数字/空格键与点击星空 `±220ms` 命中触发多层次十字星芒耀斑 + 双层金/银蓝星环 + 24~36 颗带阻尼拖尾粒子（总上限 ≤ 180 颗）+ 星轨局部提亮与微呼吸光晕，漏拍 `+180ms` 以 `0.45` 柔声代奏不断流；选曲文字行、无框简谱/AI 定制输入细线与底部播放/示范试听/重来/节拍心跳控制全部贴靠视口上下边缘悬浮） |
 | `components/VinylCardModal.tsx` | 压片成功后的黑胶唱片卡片弹窗与一键高清海报导出（独立 `#vinyl-poster-card` 海报区与底部操作栏；透传 `seedText` 驱动确定性千人千曲重播；纯 CSS 渐变与内联 SVG 渲染音轨与 `palette` 双色封贴、禁用 `backdrop-filter`，支持原地定格暂停与 Esc 关闭；集成 `html-to-image` `toPng` 以 `pixelRatio: 2`、`backgroundColor: "#181614"`、`cacheBust: true` 导出高清 PNG，内置 `skipFonts: true` 降级兜底与状态反馈） |
 | `components/VinylGlowCanvas.tsx` | 全屏 Retina 适配 HTML5 Canvas 背景层（`pointer-events-none`，按按键横向位置与音高渲染暖橙至奶油白胶片光晕与细圆环、退格反向收缩波纹，限制同屏 ≤ 25 光环并在卸载时清理动画帧与监听） |
 | `lib/audioEngine.ts` | 纯前端 Web Audio API 敲字打碟、黑胶星轨琴房与千人千曲黑胶氛围引擎（物理键位五声音阶与三套主题音色/环境底噪；`playPianoNote(midi, normalizedX?, harmony?, gainScale?)` 支持完整十二平均律、柔和左手和弦铺底与漏拍 `0.45` 柔声缩放；新增 `playOrbitPulse(isDownbeat?)` 复古节拍心跳轻点；`masterGain` 后挂载 `AnalyserNode` 暴露 `getWaveformData()`；`startMoodLoop(mood, seedText)` 基于 FNV-1a + Mulberry32 确定性生成 8 套 Lo-Fi 和弦进行与轻主旋律并拆分 `vinyl / rain / tape` 三模式独立编曲织体） |
