@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Disc3, Volume2, VolumeX, Waves } from "lucide-react";
+import { Disc3, Volume2, VolumeX, Waves, X } from "lucide-react";
 import { audioEngine, type ThemeId } from "@/lib/audioEngine";
 import {
   VinylGlowCanvas,
   type VinylGlowCanvasHandle,
 } from "@/components/VinylGlowCanvas";
+import type { VinylRecord } from "@/lib/vinylTypes";
 
 export interface TypingMetrics {
   charCount: number;
@@ -37,6 +38,11 @@ export default function HomePage() {
   const [activeTheme, setActiveTheme] = useState<ThemeId>("vinyl");
   const [isMuted, setIsMuted] = useState(false);
   const [ambientEnabled, setAmbientEnabled] = useState(true);
+  const [isPressing, setIsPressing] = useState(false);
+  const [pressError, setPressError] = useState<string | null>(null);
+  const [pressedRecord, setPressedRecord] = useState<VinylRecord | null>(null);
+  const [isFallbackRecord, setIsFallbackRecord] = useState(false);
+  const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasRef = useRef<VinylGlowCanvasHandle>(null);
@@ -147,6 +153,9 @@ export default function HomePage() {
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextValue = e.target.value.slice(0, MAX_CHARS);
     setText(nextValue);
+    if (pressError) {
+      setPressError(null);
+    }
 
     // 清空内容时重置本轮节奏统计，重新开始下一首唱片的情绪采样
     if (nextValue.length === 0) {
@@ -173,12 +182,58 @@ export default function HomePage() {
     latestMetricsRef.current = computeTypingMetrics(nextValue);
   };
 
-  const handlePressVinyl = useCallback(() => {
-    // IME 组词期间严禁触发压片提交
-    if (isComposingRef.current || !canPress) return;
-    // 更新最新节奏数据快照，供 Step 4 接入 /api/press-vinyl 时直接使用
-    latestMetricsRef.current = computeTypingMetrics(text);
-  }, [canPress, computeTypingMetrics, text]);
+  const handlePressVinyl = useCallback(async () => {
+    // IME 组词期间或正在压片中严禁重复触发提交
+    if (isComposingRef.current || !canPress || isPressing) return;
+
+    const metrics = computeTypingMetrics(text);
+    latestMetricsRef.current = metrics;
+
+    setIsPressing(true);
+    setPressError(null);
+
+    try {
+      const response = await fetch("/api/press-vinyl", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          text,
+          theme: activeTheme,
+          metrics,
+        }),
+      });
+
+      const remainingHeader = response.headers.get("X-RateLimit-Remaining");
+      if (remainingHeader !== null) {
+        const parsedRemaining = Number.parseInt(remainingHeader, 10);
+        if (Number.isFinite(parsedRemaining)) {
+          setRemainingQuota(parsedRemaining);
+        }
+      }
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const friendlyMsg =
+          data && typeof data.error === "string"
+            ? data.error
+            : response.status === 429
+              ? "今晚的压片额度已用完，明天再来收录新的频率吧。"
+              : "压片信号暂时走神了，请稍后再试一次。";
+        setPressError(friendlyMsg);
+        return;
+      }
+
+      setPressedRecord(data as VinylRecord);
+      setIsFallbackRecord(response.headers.get("X-Vinyl-Fallback") === "1");
+    } catch {
+      setPressError("网络连接不太稳定，请稍后再试一次。");
+    } finally {
+      setIsPressing(false);
+    }
+  }, [activeTheme, canPress, computeTypingMetrics, isPressing, text]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const isImeComposing =
@@ -363,26 +418,28 @@ export default function HomePage() {
         </div>
       </main>
 
-      {/* 底部压制黑胶操作区与字数提示 */}
+      {/* 底部压制黑胶操作区、错误提示与极简联调预览 */}
       <footer className="relative z-20 flex flex-col items-center gap-3.5 px-6 pb-9 sm:pb-11">
         <button
           type="button"
-          disabled={!canPress}
+          disabled={!canPress || isPressing}
           onClick={handlePressVinyl}
           className={`group flex items-center gap-2.5 rounded-full border px-6 py-2.5 text-sm tracking-[0.16em] transition-all duration-300 ${
-            canPress
+            canPress && !isPressing
               ? "cursor-pointer border-[var(--accent-primary)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]"
               : "cursor-not-allowed border-[var(--border-copper)] bg-[var(--bg-elevated)]/70 text-[var(--text-muted)]"
           }`}
         >
           <Disc3
             className={`h-4 w-4 transition-transform duration-500 ${
-              canPress
-                ? "text-[var(--accent-primary)] group-hover:rotate-90"
-                : "text-[var(--text-muted)]"
+              isPressing
+                ? "animate-spin text-[var(--accent-primary)]"
+                : canPress
+                  ? "text-[var(--accent-primary)] group-hover:rotate-90"
+                  : "text-[var(--text-muted)]"
             }`}
           />
-          <span>压制黑胶</span>
+          <span>{isPressing ? "压制中..." : "压制黑胶"}</span>
         </button>
 
         <p className="font-mono text-xs tracking-wider text-[var(--text-muted)] select-none">
@@ -399,6 +456,68 @@ export default function HomePage() {
           </span>
           <span> / {MAX_CHARS} 字 · 桌面键盘体验最佳</span>
         </p>
+
+        {pressError && (
+          <p
+            role="alert"
+            className="max-w-md text-center text-xs tracking-wide text-[var(--accent-terracotta)]"
+          >
+            {pressError}
+          </p>
+        )}
+
+        {/* Step 4 极简接口返回调试预览（完整黑胶旋转卡片与伴奏留到 Step 5） */}
+        {pressedRecord && (
+          <section
+            aria-label="压片结果极简预览"
+            className="mt-1 w-full max-w-xl rounded-xl border border-[var(--border-copper)] bg-[var(--bg-elevated)]/90 px-4 py-3 text-left"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 rounded-full border border-[var(--border-copper)]"
+                  style={{
+                    background: `linear-gradient(135deg, ${pressedRecord.palette[0]}, ${pressedRecord.palette[1]})`,
+                  }}
+                />
+                <span className="font-serif text-sm tracking-wide text-[var(--text-primary)]">
+                  {pressedRecord.title}
+                </span>
+                {isFallbackRecord && (
+                  <span className="rounded border border-[var(--border-copper)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                    兜底唱片
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPressedRecord(null)}
+                aria-label="收起预览"
+                className="cursor-pointer text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {pressedRecord.dj_note}
+            </p>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--text-muted)]">
+              <span>BPM {pressedRecord.mood_audio.bpm}</span>
+              <span>{pressedRecord.mood_audio.scale}</span>
+              <span>{pressedRecord.mood_audio.texture}</span>
+              <span>
+                {pressedRecord.palette[0]} / {pressedRecord.palette[1]}
+              </span>
+              {remainingQuota !== null && (
+                <span className="ml-auto">今日余量 {remainingQuota}</span>
+              )}
+            </div>
+          </section>
+        )}
       </footer>
     </div>
   );
