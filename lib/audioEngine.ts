@@ -2262,6 +2262,48 @@ class VinylAudioEngine {
   }
 
   /**
+   * 键盘琴房单音播放：按十二平均律复用现有 vinyl / rain / tape 三套复古音色与防爆音限制器
+   * 即使静音状态也返回 KeySoundResult，供背景暖光画布与示波器联动
+   */
+  public playPianoNote(midi: number, normalizedX?: number): KeySoundResult {
+    const safeMidi = Math.min(96, Math.max(36, Math.round(midi)));
+    const freq = midiToFreq(safeMidi);
+    const pitchRatio = Math.min(1, Math.max(0, (safeMidi - 48) / (83 - 48)));
+    const panX =
+      typeof normalizedX === "number" && Number.isFinite(normalizedX)
+        ? Math.min(1, Math.max(0, normalizedX))
+        : 0.1 + pitchRatio * 0.8;
+    const brightness = 0.94 + pitchRatio * 0.16;
+
+    this.playThemeNote(freq, panX, brightness);
+
+    const pitchClasses = [
+      "C",
+      "C#",
+      "D",
+      "D#",
+      "E",
+      "F",
+      "F#",
+      "G",
+      "G#",
+      "A",
+      "A#",
+      "B",
+    ] as const;
+    const pitchClass = pitchClasses[((safeMidi % 12) + 12) % 12];
+    const octave = Math.floor(safeMidi / 12) - 1;
+
+    return {
+      type: "note",
+      normalizedX: panX,
+      pitchRatio,
+      frequency: freq,
+      label: `${pitchClass}${octave}`,
+    };
+  }
+
+  /**
    * 统一的键盘事件发声入口
    * 优先使用物理键位 e.code，兼容 macOS 中文拼音输入法（e.key === "Process"）
    * 即使静音状态也会返回 KeySoundResult，保证 Canvas 暖光反馈在静音时同样灵动

@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Disc3, Sparkles, Volume2, VolumeX, Waves } from "lucide-react";
+import { Disc3, Music, PenLine, Sparkles, Volume2, VolumeX, Waves } from "lucide-react";
 import {
   audioEngine,
   PENTATONIC_NOTE_NAMES,
+  type KeySoundResult,
   type ThemeId,
 } from "@/lib/audioEngine";
 import {
@@ -12,8 +13,11 @@ import {
   type VinylGlowCanvasHandle,
 } from "@/components/VinylGlowCanvas";
 import { AnalogOscilloscope } from "@/components/AnalogOscilloscope";
+import { PianoRoom } from "@/components/PianoRoom";
 import { VinylCardModal } from "@/components/VinylCardModal";
 import type { VinylRecord } from "@/lib/vinylTypes";
+
+type AppMode = "write" | "piano";
 
 export interface TypingMetrics {
   charCount: number;
@@ -57,6 +61,7 @@ const MIN_CHARS = 5;
 const PAUSE_THRESHOLD_MS = 2000;
 
 export default function HomePage() {
+  const [mode, setMode] = useState<AppMode>("write");
   const [text, setText] = useState("");
   const [activeTheme, setActiveTheme] = useState<ThemeId>("vinyl");
   const [isMuted, setIsMuted] = useState(false);
@@ -377,6 +382,25 @@ export default function HomePage() {
     setScopeActivity((prev) => prev + 1);
   };
 
+  const handleSwitchMode = (nextMode: AppMode) => {
+    if (nextMode === mode) return;
+    audioEngine.unlock();
+    setMode(nextMode);
+    setScopeActivity((prev) => prev + 1);
+    if (nextMode === "write") {
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    } else {
+      textareaRef.current?.blur();
+    }
+  };
+
+  const handlePianoVisual = useCallback((soundResult: KeySoundResult) => {
+    canvasRef.current?.triggerRing(soundResult);
+    setScopeActivity((prev) => prev + 1);
+  }, []);
+
   const currentThemeMeta =
     THEMES.find((t) => t.id === activeTheme) ?? THEMES[0];
   const isAmbientActive = ambientEnabled && !isMuted;
@@ -396,12 +420,50 @@ export default function HomePage() {
       />
 
       {/* 顶部极简导航栏 */}
-      <header className="relative z-20 flex w-full items-center justify-between gap-3 px-6 py-5 sm:px-10 sm:py-6">
-        <div className="flex items-center gap-2.5 select-none">
-          <span className="h-2 w-2 rounded-full bg-[var(--accent-primary)] opacity-85 transition-colors duration-300" />
-          <span className="font-mono text-xs tracking-[0.24em] text-[var(--text-primary)]/85 uppercase">
-            Vinyl Typewriter
-          </span>
+      <header className="relative z-20 flex w-full flex-wrap items-center justify-between gap-3 px-6 py-5 sm:px-10 sm:py-6">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-2.5 select-none">
+            <span className="h-2 w-2 rounded-full bg-[var(--accent-primary)] opacity-85 transition-colors duration-300" />
+            <span className="font-mono text-xs tracking-[0.24em] text-[var(--text-primary)]/85 uppercase">
+              Vinyl Typewriter
+            </span>
+          </div>
+
+          {/* 克制的「写字 / 琴房」双模式切换入口 */}
+          <div
+            role="tablist"
+            aria-label="模式切换"
+            className="flex items-center gap-0.5 rounded-full border border-[var(--border-copper)] bg-[var(--bg-elevated)]/80 p-0.5 transition-colors duration-300"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "write"}
+              onClick={() => handleSwitchMode("write")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs tracking-wider transition-colors duration-200 ${
+                mode === "write"
+                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                  : "text-[var(--text-secondary)]/85 hover:text-[var(--text-primary)]/90"
+              }`}
+            >
+              <PenLine className="h-3 w-3" />
+              <span>写字</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "piano"}
+              onClick={() => handleSwitchMode("piano")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs tracking-wider transition-colors duration-200 ${
+                mode === "piano"
+                  ? "bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-xs"
+                  : "text-[var(--text-secondary)]/85 hover:text-[var(--text-primary)]/90"
+              }`}
+            >
+              <Music className="h-3 w-3" />
+              <span>琴房</span>
+            </button>
+          </div>
         </div>
 
         {/* 3 套复古音色与色调主题切换 */}
@@ -477,40 +539,44 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* 中央透明极简文本输入画布 */}
-      <main className="relative z-20 flex flex-1 flex-col items-center justify-center px-6 sm:px-10">
-        <div className="flex w-full max-w-2xl flex-col items-center">
-          <textarea
-            ref={textareaRef}
-            value={text}
-            onChange={handleTextChange}
-            onKeyDown={handleKeyDown}
-            onCompositionStart={handleCompositionStart}
-            onCompositionEnd={handleCompositionEnd}
-            rows={5}
-            spellCheck={false}
-            placeholder={
-              promptIndex >= 0
-                ? INSPIRATION_PROMPTS[promptIndex]
-                : DEFAULT_PLACEHOLDER
-            }
-            aria-label="心情输入区"
-            className="typewriter-textarea w-full resize-none bg-transparent text-center font-serif text-xl leading-loose tracking-wide text-[var(--text-primary)] caret-[var(--accent-primary)] outline-none placeholder:text-[var(--text-muted)]/85 sm:text-2xl sm:leading-[2.1]"
-          />
+      {/* 中央主交互区：写字模式 vs 键盘琴房模式 */}
+      <main className="relative z-20 flex flex-1 flex-col items-center justify-center px-6 py-4 sm:px-10">
+        {mode === "write" ? (
+          <div className="flex w-full max-w-2xl flex-col items-center">
+            <textarea
+              ref={textareaRef}
+              value={text}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              onCompositionStart={handleCompositionStart}
+              onCompositionEnd={handleCompositionEnd}
+              rows={5}
+              spellCheck={false}
+              placeholder={
+                promptIndex >= 0
+                  ? INSPIRATION_PROMPTS[promptIndex]
+                  : DEFAULT_PLACEHOLDER
+              }
+              aria-label="心情输入区"
+              className="typewriter-textarea w-full resize-none bg-transparent text-center font-serif text-xl leading-loose tracking-wide text-[var(--text-primary)] caret-[var(--accent-primary)] outline-none placeholder:text-[var(--text-muted)]/85 sm:text-2xl sm:leading-[2.1]"
+            />
 
-          {/* 深夜灵感签：轻量轮换 placeholder，打破空白页冷启动 */}
-          <button
-            type="button"
-            onClick={handleCyclePrompt}
-            className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-copper)]/75 bg-[var(--bg-elevated)]/55 px-3 py-1 text-xs tracking-wider text-[var(--text-muted)] transition-colors duration-200 hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-secondary)]"
-          >
-            <Sparkles className="h-3 w-3 text-[var(--accent-primary)]/75" />
-            <span>换一句灵感</span>
-          </button>
-        </div>
+            {/* 深夜灵感签：轻量轮换 placeholder，打破空白页冷启动 */}
+            <button
+              type="button"
+              onClick={handleCyclePrompt}
+              className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-copper)]/75 bg-[var(--bg-elevated)]/55 px-3 py-1 text-xs tracking-wider text-[var(--text-muted)] transition-colors duration-200 hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-secondary)]"
+            >
+              <Sparkles className="h-3 w-3 text-[var(--accent-primary)]/75" />
+              <span>换一句灵感</span>
+            </button>
+          </div>
+        ) : (
+          <PianoRoom onNoteVisual={handlePianoVisual} />
+        )}
       </main>
 
-      {/* 底部硬件仪表区（模拟示波器 + 音符键帽条）与压制黑胶操作区 */}
+      {/* 底部硬件仪表区（双模式复用模拟示波器）与写字压片操作区 */}
       <footer className="relative z-20 flex flex-col items-center gap-3.5 px-6 pb-8 sm:pb-10">
         <section
           aria-label="复古模拟示波器与音符仪表"
@@ -522,91 +588,100 @@ export default function HomePage() {
             activitySignal={scopeActivity}
           />
 
-          {/* 10 格五声音阶微光键帽条 + 当前触发音名/打击乐读数 */}
-          <div className="flex items-center gap-3 px-0.5">
-            <div
-              aria-label="五声音阶触发指示条"
-              className="grid flex-1 grid-cols-10 gap-1.5"
-            >
-              {PENTATONIC_NOTE_NAMES.map((noteName, index) => {
-                const pulse = notePulses[index] ?? 0;
-                return (
-                  <div
-                    key={noteName}
-                    title={noteName}
-                    className="relative h-2 overflow-hidden rounded-[3px] border border-[var(--border-copper)]/85 bg-[var(--bg-elevated)]/85 transition-colors duration-300"
-                  >
-                    {pulse > 0 && (
-                      <span
-                        key={pulse}
-                        aria-hidden="true"
-                        className="hardware-keycap-flash absolute inset-0 rounded-[2px] bg-[var(--accent-primary)]"
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+          {mode === "write" ? (
+            /* 10 格五声音阶微光键帽条 + 当前触发音名/打击乐读数 */
+            <div className="flex items-center gap-3 px-0.5">
+              <div
+                aria-label="五声音阶触发指示条"
+                className="grid flex-1 grid-cols-10 gap-1.5"
+              >
+                {PENTATONIC_NOTE_NAMES.map((noteName, index) => {
+                  const pulse = notePulses[index] ?? 0;
+                  return (
+                    <div
+                      key={noteName}
+                      title={noteName}
+                      className="relative h-2 overflow-hidden rounded-[3px] border border-[var(--border-copper)]/85 bg-[var(--bg-elevated)]/85 transition-colors duration-300"
+                    >
+                      {pulse > 0 && (
+                        <span
+                          key={pulse}
+                          aria-hidden="true"
+                          className="hardware-keycap-flash absolute inset-0 rounded-[2px] bg-[var(--accent-primary)]"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
-            <div
-              aria-live="polite"
-              className={`w-[4.5rem] shrink-0 text-right font-mono text-[11px] tracking-[0.14em] uppercase transition-colors duration-300 ${
-                voiceActive
-                  ? "text-[var(--accent-primary)]"
-                  : "text-[var(--text-muted)]/85"
-              }`}
-            >
-              {lastVoiceLabel}
+              <div
+                aria-live="polite"
+                className={`w-[4.5rem] shrink-0 text-right font-mono text-[11px] tracking-[0.14em] uppercase transition-colors duration-300 ${
+                  voiceActive
+                    ? "text-[var(--accent-primary)]"
+                    : "text-[var(--text-muted)]/85"
+                }`}
+              >
+                {lastVoiceLabel}
+              </div>
             </div>
-          </div>
+          ) : (
+            <p className="text-center font-mono text-[11px] tracking-[0.12em] text-[var(--text-muted)]">
+              Q~U 高音 · A~J 中音 · Z~M 低音 · 跟随琥珀提示灯按键或点击琴键
+            </p>
+          )}
         </section>
 
-        <button
-          type="button"
-          disabled={!canPress || isPressing}
-          onClick={handlePressVinyl}
-          className={`group flex items-center gap-2.5 rounded-full border px-6 py-2.5 text-sm tracking-[0.16em] transition-all duration-300 ${
-            canPress && !isPressing
-              ? "cursor-pointer border-[var(--accent-primary)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]"
-              : "cursor-not-allowed border-[var(--border-copper)] bg-[var(--bg-elevated)]/70 text-[var(--text-muted)]"
-          }`}
-        >
-          <Disc3
-            className={`h-4 w-4 transition-transform duration-500 ${
-              isPressing
-                ? "animate-spin text-[var(--accent-primary)]"
-                : canPress
-                  ? "text-[var(--accent-primary)] group-hover:rotate-90"
-                  : "text-[var(--text-muted)]"
-            }`}
-          />
-          <span>{isPressing ? "压制中..." : "压制黑胶"}</span>
-        </button>
+        {mode === "write" && (
+          <>
+            <button
+              type="button"
+              disabled={!canPress || isPressing}
+              onClick={handlePressVinyl}
+              className={`group flex items-center gap-2.5 rounded-full border px-6 py-2.5 text-sm tracking-[0.16em] transition-all duration-300 ${
+                canPress && !isPressing
+                  ? "cursor-pointer border-[var(--accent-primary)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]"
+                  : "cursor-not-allowed border-[var(--border-copper)] bg-[var(--bg-elevated)]/70 text-[var(--text-muted)]"
+              }`}
+            >
+              <Disc3
+                className={`h-4 w-4 transition-transform duration-500 ${
+                  isPressing
+                    ? "animate-spin text-[var(--accent-primary)]"
+                    : canPress
+                      ? "text-[var(--accent-primary)] group-hover:rotate-90"
+                      : "text-[var(--text-muted)]"
+                }`}
+              />
+              <span>{isPressing ? "压制中..." : "压制黑胶"}</span>
+            </button>
 
-        <p className="font-mono text-xs tracking-wider text-[var(--text-muted)] select-none">
-          <span
-            className={
-              charCount >= MAX_CHARS
-                ? "text-[var(--accent-terracotta)]"
-                : charCount >= MIN_CHARS
-                  ? "text-[var(--accent-primary)]/90"
-                  : "text-[var(--text-secondary)]"
-            }
-          >
-            {charCount}
-          </span>
-          <span> / {MAX_CHARS} 字 · 桌面键盘体验最佳</span>
-        </p>
+            <p className="font-mono text-xs tracking-wider text-[var(--text-muted)] select-none">
+              <span
+                className={
+                  charCount >= MAX_CHARS
+                    ? "text-[var(--accent-terracotta)]"
+                    : charCount >= MIN_CHARS
+                      ? "text-[var(--accent-primary)]/90"
+                      : "text-[var(--text-secondary)]"
+                }
+              >
+                {charCount}
+              </span>
+              <span> / {MAX_CHARS} 字 · 桌面键盘体验最佳</span>
+            </p>
 
-        {pressError && (
-          <p
-            role="alert"
-            className="max-w-md text-center text-xs tracking-wide text-[var(--accent-terracotta)]"
-          >
-            {pressError}
-          </p>
+            {pressError && (
+              <p
+                role="alert"
+                className="max-w-md text-center text-xs tracking-wide text-[var(--accent-terracotta)]"
+              >
+                {pressError}
+              </p>
+            )}
+          </>
         )}
-
       </footer>
 
       {/* 黑胶唱片卡片弹窗（居中升起旋转并自动播放 Lo-Fi 氛围循环） */}
