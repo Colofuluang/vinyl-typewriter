@@ -1,23 +1,41 @@
 # 情绪黑胶打字机 · Vinyl Typewriter
 
-一款面向桌面端用户的极简复古胶片风网页交互应用：打开即写，每次敲击都是零延迟的五声音阶与暖色光晕；写完点击「压制黑胶」，即可将此刻的碎碎念与打字节奏压制成一张可旋转播放、可保存分享的专属情绪黑胶唱片。
+一款面向桌面端用户的极简双模式视听交互应用：**「写字压黑胶」×「3D 夜谷琴房」**。
 
-## 项目亮点
+- **写字模式**：打开即写，每次敲击都是零延迟的五声音阶与暖色光晕；写完点击「压制黑胶」，即可将此刻的碎碎念与打字节奏压制成一张可旋转播放、千人千曲、可保存分享的专属情绪黑胶唱片。
+- **琴房模式**：切入原生 Three.js 打造的 **3D 月夜弯曲峡谷古道世界**，跟随探索光团沿星轨飞行，按任意键或轻触画面踩拍点亮 3D 实时光照火花烟花；支持内置原声曲库、**纯前端 `.mid` 乐谱本地导入**、自由简谱解析与 AI 联网搜谱/长版编曲。
 
-- **零外部音频依赖的打碟手感**：纯原生 Web Audio API 实时合成音效——`A-Z` 按横向键位映射跨两八度五声音阶（怎么敲都和谐）、`Space` 触发柔和低音底鼓、`Backspace` 模拟黑胶倒转搓盘、`Enter` 模拟唱针落针泛音，内置主限制器（`DynamicsCompressorNode`）防连击爆音。
-- **复古胶片视觉与三套主题**：内置「深夜黑胶 / 雨夜留声 / 午后磁带」三套音色、环境底噪与低饱和暖色调配色；背景 HTML5 Canvas 实时扩散暖光波纹（上限 25 光环），完整兼容中文输入法（IME）。
-- **AI 情绪黑胶与 Lo-Fi 循环伴奏**：结合文本内容与静默采集的打字节奏（字数、语速、停顿、退格数），生成电影感唱片名、复古双色封面、深夜电台 DJ 寄语与 `bpm / scale / texture` 参数，前端即时合成 Lo-Fi 循环和弦。
-- **一键导出高清黑胶海报**：基于 `html-to-image` 导出 2x 高清 PNG 海报，采用纯 CSS 渐变与内联 SVG 渲染（规避 `backdrop-filter` 导出失真）。
-- **上线级安全与成本护栏**：服务端密钥隔离、单 IP 每日 10 次限流、XML 标签隔离防御 Prompt Injection、严格 JSON 与复古色值白名单校验、10 秒超时中断及三套主题兜底唱片平滑降级。
+## 核心亮点
+
+### 1. 写字模式 · 复古胶片黑胶打字机
+- **零外部采样依赖的打碟引擎**：纯原生 Web Audio API 实时合成——`A-Z` 映射跨两八度五声音阶、`Space` 触发柔和低音底鼓、`Backspace` 模拟黑胶倒转搓盘、`Enter` 模拟唱针落针泛音，内置主限制器（`DynamicsCompressorNode`）防连击爆音。
+- **硬件仪器感与三套复古主题**：提供「深夜黑胶 / 雨夜留声 / 午后磁带」三套音色、环境底噪与低饱和配色；配备 `AnalyserNode` 实时复古模拟示波器、10 格五声音阶微光仪表条、12 句「深夜灵感签」与 HTML5 Canvas 暖光波纹，完整兼容中文输入法（IME）。
+- **AI 情绪压片与千人千曲**：结合文本内容与静默采集的打字节奏（字数、语速、停顿、退格数），生成唱片名、复古双色封面、深夜电台 DJ 寄语与音频参数；前端通过 `FNV-1a + Mulberry32` 确定性哈希种子，零额外 Token 为每张唱片生成专属 Lo-Fi 七/九和弦进行与轻主旋律。
+- **一键导出高清黑胶海报**：基于 `html-to-image` 导出 2x 高清 PNG，采用纯 CSS 渐变与内联 SVG 渲染（规避 `backdrop-filter` 导出发白或失真）。
+
+### 2. 琴房模式 · 3D 月夜峡谷星轨探索
+- **Three.js 真 3D 夜谷飞行舞台**：通过 `next/dynamic(..., { ssr: false })` 按需懒加载原生 Three.js（不增加首页首屏 JS 体积），呈现 S 形弯曲青石板古道、`flatShading` 雕塑感低多边形山谷、CC0 `.glb` 三层林木与奇幻古堡建筑、水平防晕跟拍相机与 3D 实时光照火花烟花。
+- **治愈不断流踩拍体验**：内置 4 拍柔和预备拍、可选节拍心跳托底与 `±220ms` 宽松命中窗口；解耦物理键位与真实音高，按任意字母/数字/空格键或轻触画面即可奏响完整十二平均律（含黑键与左手和弦），漏拍自动以 `0.45` 轻柔音量平滑代奏，绝不打断音乐心流。
+- **四大曲谱来源（混合架构）**：
+  - **精选原声曲库**：内置《致爱丽丝》《卡农》《送别》《深夜雨滴》《欢乐颂》《小星星》6 首完整带黑键与左手和声曲谱。
+  - **纯前端 `.mid / .midi` 本地导入**：零依赖二进制 SMF（Type 0 / Type 1）解析器，严格在浏览器本地解析不上传服务器（零版权风险）；自动过滤鼓组通道、识别 Tempo、将同步音符折叠为主旋律 + 左手和弦（截取前 240 音），100% 还原任意流行歌。
+  - **纯前端自由简谱解析**：0 Token 零延迟识别 `1~7`、高低八度点与延音线，支持 4~120 音即粘即弹。
+  - **AI 联网搜谱与长版编曲**：可选对接 Tavily Search API 与 DeepSeek，生成 36~80 音十二平均律带左手和弦完整乐段，并对检索文本做有效音符密度校验，诚实区分「已联网搜谱 / AI 编曲 / 兜底慢板」。
+
+### 3. 上线级网安与成本护栏
+- **密钥严格隔离**：`DEEPSEEK_API_KEY` 与可选 `TAVILY_API_KEY` 仅在服务端 API 路由读取，绝不暴露至前端。
+- **防刷限流与超时预算**：`/api/press-vinyl` 与 `/api/compose-score` 均实现单 IP 每日 10 次限流；联网搜谱（≤ 5s）与大模型编曲共用 18s 总超时预算，超时或异常均自动平滑降级为预设兜底作品。
+- **直接与间接 Prompt Injection 防御**：用户输入与外部网页检索摘要均经清洗、截断与尖括号转义后分别隔离于 XML 标签中，服务端对模型输出执行严格的 JSON、MIDI 音域与复古色值白名单校验。
+- **本地文件解析护栏**：`.mid` 导入限制体积 ≤ 1 MB、校验 `MThd` 魔数与 VLQ/偏移边界，防止畸形文件阻塞主线程。
 
 ## 冷热分层架构
 
-为兼顾零延迟交互体验与可控的 AI 调用成本，项目采用「表层纯前端（热路径）+ 底层 AI 压片（冷路径）」分层设计：
+为兼顾零延迟视听手感、可控 AI 成本与版权合规，项目采用「纯前端热路径 + 服务端 AI 冷路径」分层设计：
 
-| 层级 | 模块路径 | 职责与特性 | 成本与延迟 |
+| 层级 | 核心模块 | 职责与特性 | 成本与延迟 |
 | :--- | :--- | :--- | :--- |
-| **热路径（表层交互）** | `app/page.tsx`<br>`lib/audioEngine.ts`<br>`components/VinylGlowCanvas.tsx` | 键盘音效合成、Canvas 光晕动效、三套主题底噪、IME 兼容与打字节奏静默统计，全部在浏览器本地闭环完成 | **0 Token 成本**<br>零网络延迟 |
-| **冷路径（AI 压片）** | `app/api/press-vinyl/route.ts`<br>`lib/vinylTypes.ts`<br>`components/VinylCardModal.tsx` | 仅在用户点击「压制黑胶」（5~300 字）时触发服务端路由，经限流、参数清洗、XML 隔离后调用 DeepSeek `deepseek-chat`（`json_object` + `max_tokens: 300`），输出经严格校验后渲染唱片并支持海报导出 | **单次低消耗**<br>单 IP 限 10 次/天<br>10s 超时自动兜底 |
+| **热路径（纯前端写字 & 3D 琴房）** | `app/page.tsx`<br>`lib/audioEngine.ts`<br>`lib/midiParser.ts`<br>`lib/jianpuParser.ts`<br>`components/PianoRoom.tsx`<br>`components/Starlight3DStage.tsx` | Web Audio 实时合成与千人千曲、模拟示波器、Canvas 暖光、Three.js 3D 夜谷按需懒加载、本地 `.mid` 二进制解析与自由简谱解析，全部在浏览器本地闭环 | **0 Token 成本**<br>零网络延迟<br>文件零上传 |
+| **冷路径（AI 压片 & 搜谱编曲）** | `app/api/press-vinyl/route.ts`<br>`app/api/compose-score/route.ts`<br>`lib/vinylTypes.ts`<br>`components/VinylCardModal.tsx` | 点击「压制黑胶」或触发 AI 搜谱/编曲时调用服务端路由，经单 IP 限流、XML 防注入隔离与可选 Tavily 检索后调用 DeepSeek，输出经白名单校验并自带完整兜底降级 | **单次低消耗**<br>单 IP 限 10 次/天<br>超时自动兜底 |
 
 ## 本地运行方式
 
@@ -36,21 +54,24 @@
    编辑 `.env.local`：
    ```env
    DEEPSEEK_API_KEY=your_deepseek_api_key_here
+   # 可选：用于琴房 AI 联网搜谱（不配置则自动平滑降级为 DeepSeek 编曲）
+   TAVILY_API_KEY=
    ```
-   > 若暂未配置 `DEEPSEEK_API_KEY`，接口会自动平滑降级返回预设的「深夜电台兜底唱片」，不影响前端打碟、播放与海报导出体验。
+   > 若暂未配置上述 Key，写字打碟、千人千曲兜底唱片、3D 夜谷琴房、内置曲库、本地 `.mid` 导入与自由简谱解析均可零报错完整体验。
 3. 启动本地开发服务器：
    ```bash
    npm run dev
    ```
    浏览器访问 `http://localhost:3000` 即可体验（建议使用桌面端物理键盘）。
 
-## Vercel 部署与环境变量配置指引
+## 公网部署与环境变量配置指引
 
-1. 将代码推送至 GitHub / GitLab / Bitbucket 仓库（确认 `.env.local` 已被 `.gitignore` 忽略，切勿提交真实密钥）。
-2. 登录 [Vercel](https://vercel.com/) 并点击 **Add New → Project**，导入本仓库（Framework Preset 保持默认 **Next.js**）。
-3. 在部署配置页或 **Project Settings → Environment Variables** 中新增服务端环境变量：
-   - **Key**: `DEEPSEEK_API_KEY`
-   - **Value**: 你的 DeepSeek API Key
-   - **Environments**: 勾选 Production / Preview / Development（严禁添加 `NEXT_PUBLIC_` 前缀）
-4. 在 Vercel 项目控制台的 **Analytics** 面板中启用 **Web Analytics**（项目已在 `app/layout.tsx` 挂载 `@vercel/analytics/next` 的 `<Analytics />`，无需额外脚本配置）。
-5. 点击 **Deploy** 完成构建与上线，访问公网域名回归验证「敲字打碟 → 压制黑胶 → 循环播放 → 保存海报」完整链路。
+本项目为标准 Next.js App Router 应用，支持 **Vercel / Netlify / Zeabur** 零改造部署：
+
+1. 将代码推送至 GitHub 仓库（确认 `.env.local` 与 macOS `._*` 文件已被 `.gitignore` 忽略，切勿提交真实密钥）。
+2. 在部署平台导入本仓库（Framework Preset 保持 **Next.js**）。
+3. 在项目 **Environment Variables** 中配置服务端环境变量（严禁添加 `NEXT_PUBLIC_` 前缀）：
+   - `DEEPSEEK_API_KEY`（必填，用于 AI 压片与长版编曲）
+   - `TAVILY_API_KEY`（可选，用于琴房联网检索纯文本简谱）
+4. 若部署于 Vercel，可在控制台启用 **Web Analytics**（项目已在 `app/layout.tsx` 挂载 `@vercel/analytics/next`）。
+5. 部署完成后，访问公网域名回归验证「写字打碟 → 压制黑胶 → 保存海报」与「3D 夜谷琴房 → 导入本地 `.mid` → 任意键踩拍飞行」完整闭环。
