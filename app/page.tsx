@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Disc3, Volume2, VolumeX, Waves, X } from "lucide-react";
+import { Disc3, Volume2, VolumeX, Waves } from "lucide-react";
 import { audioEngine, type ThemeId } from "@/lib/audioEngine";
 import {
   VinylGlowCanvas,
   type VinylGlowCanvasHandle,
 } from "@/components/VinylGlowCanvas";
+import { VinylCardModal } from "@/components/VinylCardModal";
 import type { VinylRecord } from "@/lib/vinylTypes";
 
 export interface TypingMetrics {
@@ -41,8 +42,6 @@ export default function HomePage() {
   const [isPressing, setIsPressing] = useState(false);
   const [pressError, setPressError] = useState<string | null>(null);
   const [pressedRecord, setPressedRecord] = useState<VinylRecord | null>(null);
-  const [isFallbackRecord, setIsFallbackRecord] = useState(false);
-  const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasRef = useRef<VinylGlowCanvasHandle>(null);
@@ -205,14 +204,6 @@ export default function HomePage() {
         }),
       });
 
-      const remainingHeader = response.headers.get("X-RateLimit-Remaining");
-      if (remainingHeader !== null) {
-        const parsedRemaining = Number.parseInt(remainingHeader, 10);
-        if (Number.isFinite(parsedRemaining)) {
-          setRemainingQuota(parsedRemaining);
-        }
-      }
-
       const data = await response.json().catch(() => null);
 
       if (!response.ok) {
@@ -226,8 +217,9 @@ export default function HomePage() {
         return;
       }
 
+      // 压片成功后移出底层输入框焦点，防止弹窗打开期间误触发打字音效
+      textareaRef.current?.blur();
       setPressedRecord(data as VinylRecord);
-      setIsFallbackRecord(response.headers.get("X-Vinyl-Fallback") === "1");
     } catch {
       setPressError("网络连接不太稳定，请稍后再试一次。");
     } finally {
@@ -235,7 +227,19 @@ export default function HomePage() {
     }
   }, [activeTheme, canPress, computeTypingMetrics, isPressing, text]);
 
+  const handleCloseVinylModal = useCallback(() => {
+    audioEngine.stopMoodLoop(0.45, true);
+    setPressedRecord(null);
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }, []);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // 黑胶弹窗打开期间禁止底层输入框继续触发打字音效与光晕
+    if (pressedRecord !== null) {
+      return;
+    }
     const isImeComposing =
       isComposingRef.current || Boolean(e.nativeEvent.isComposing);
 
@@ -466,59 +470,15 @@ export default function HomePage() {
           </p>
         )}
 
-        {/* Step 4 极简接口返回调试预览（完整黑胶旋转卡片与伴奏留到 Step 5） */}
-        {pressedRecord && (
-          <section
-            aria-label="压片结果极简预览"
-            className="mt-1 w-full max-w-xl rounded-xl border border-[var(--border-copper)] bg-[var(--bg-elevated)]/90 px-4 py-3 text-left"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 rounded-full border border-[var(--border-copper)]"
-                  style={{
-                    background: `linear-gradient(135deg, ${pressedRecord.palette[0]}, ${pressedRecord.palette[1]})`,
-                  }}
-                />
-                <span className="font-serif text-sm tracking-wide text-[var(--text-primary)]">
-                  {pressedRecord.title}
-                </span>
-                {isFallbackRecord && (
-                  <span className="rounded border border-[var(--border-copper)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                    兜底唱片
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setPressedRecord(null)}
-                aria-label="收起预览"
-                className="cursor-pointer text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-              {pressedRecord.dj_note}
-            </p>
-
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--text-muted)]">
-              <span>BPM {pressedRecord.mood_audio.bpm}</span>
-              <span>{pressedRecord.mood_audio.scale}</span>
-              <span>{pressedRecord.mood_audio.texture}</span>
-              <span>
-                {pressedRecord.palette[0]} / {pressedRecord.palette[1]}
-              </span>
-              {remainingQuota !== null && (
-                <span className="ml-auto">今日余量 {remainingQuota}</span>
-              )}
-            </div>
-          </section>
-        )}
       </footer>
+
+      {/* 黑胶唱片卡片弹窗（居中升起旋转并自动播放 Lo-Fi 氛围循环） */}
+      {pressedRecord && (
+        <VinylCardModal
+          record={pressedRecord}
+          onClose={handleCloseVinylModal}
+        />
+      )}
     </div>
   );
 }

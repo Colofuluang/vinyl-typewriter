@@ -11,6 +11,8 @@
  * （主静音触发时，masterGain 平滑归零，按键声与环境底噪同步静音）
  */
 
+import type { VinylMoodAudio, VinylScale, VinylTexture } from "@/lib/vinylTypes";
+
 export type ThemeId = "vinyl" | "rain" | "tape";
 
 export type KeySoundType = "note" | "kick" | "scratch" | "chime" | "shaker";
@@ -48,6 +50,48 @@ interface AmbientGraph {
   sources: AudioScheduledSourceNode[];
   nodes: AudioNode[];
 }
+
+interface MoodLoopSession {
+  id: number;
+  mood: VinylMoodAudio;
+  busGain: GainNode;
+  timerId: number | null;
+  nextBarTime: number;
+  barIndex: number;
+  textureSources: AudioScheduledSourceNode[];
+  textureNodes: AudioNode[];
+}
+
+interface ChordVoicing {
+  bass: number;
+  notes: readonly number[];
+}
+
+/**
+ * 温暖克制的 Lo-Fi 四和弦循环进行（major / minor）
+ */
+const LOFI_CHORD_PROGRESSIONS: Record<VinylScale, readonly ChordVoicing[]> = {
+  minor: [
+    // Dm9
+    { bass: 73.42, notes: [174.61, 220.0, 261.63, 329.63] },
+    // Gm7
+    { bass: 98.0, notes: [174.61, 233.08, 293.66, 349.23] },
+    // Bbmaj7
+    { bass: 116.54, notes: [174.61, 220.0, 293.66, 349.23] },
+    // Am7
+    { bass: 110.0, notes: [164.81, 196.0, 261.63, 329.63] },
+  ],
+  major: [
+    // Dmaj9
+    { bass: 73.42, notes: [185.0, 220.0, 277.18, 329.63] },
+    // Bm7
+    { bass: 123.47, notes: [185.0, 220.0, 293.66, 369.99] },
+    // Gmaj7
+    { bass: 98.0, notes: [185.0, 246.94, 293.66, 392.0] },
+    // A6/9
+    { bass: 110.0, notes: [164.81, 185.0, 246.94, 277.18] },
+  ],
+};
 
 /**
  * 跨两个八度的 D 大调五声音阶 (D3 ~ B4，共 10 个音)
@@ -160,12 +204,16 @@ function getAudioContextConstructor(): AudioContextConstructor | null {
 class VinylAudioEngine {
   private ctx: AudioContext | null = null;
   private voiceBus: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private crackleBuffer: AudioBuffer | null = null;
 
   private activeAmbient: AmbientGraph | null = null;
+  private activeMoodLoop: MoodLoopSession | null = null;
+  private moodLoopSeq = 0;
+  private suppressAmbientForVinyl = false;
 
   private muted = false;
   private ambientEnabled = true;
@@ -214,6 +262,7 @@ class VinylAudioEngine {
 
     this.ctx = ctx;
     this.voiceBus = voiceBus;
+    this.limiter = limiter;
     this.masterGain = masterGain;
     this.noiseBuffer = this.createNoiseBuffer(ctx, 1.0);
     this.pinkNoiseBuffer = this.createPinkNoiseBuffer(ctx, 4.0);
@@ -387,7 +436,10 @@ class VinylAudioEngine {
     if (!this.ctx || !this.masterGain) return;
 
     const shouldPlay =
-      this.ambientEnabled && !this.muted && this.ctx.state === "running";
+      this.ambientEnabled &&
+      !this.muted &&
+      !this.suppressAmbientForVinyl &&
+      this.ctx.state === "running";
 
     if (!shouldPlay) {
       this.stopAmbientGraph(0.24);
@@ -630,9 +682,493 @@ class VinylAudioEngine {
   }
 
   /**
-   * 页面卸载时清理持续运行的环境底噪节点
+   * 启动黑胶唱片 Lo-Fi 四和弦氛围循环伴奏
+   * 自动平滑衔接打字机环境底噪（避免两层底噪叠加过吵），并受主静音开关与限制器控制
+   */
+  public startMoodLoop(mood: VinylMoodAudio): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.limiter) return;
+
+    // 压片播放期间平滑淡出打字机环境底噪，由唱片自带质感衔接
+    this.suppressAmbientForVinyl = true;
+    this.syncAmbientState();
+
+    // 若已有旧循环，先平滑停止但不恢复打字机底噪
+    if (this.activeMoodLoop) {
+      this.stopMoodLoop(0.18, false);
+    }
+
+    const busGain = ctx.createGain();
+    busGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    busGain.connect(this.limiter);
+
+    const session: MoodLoopSession = {
+      id: ++this.moodLoopSeq,
+      mood: {
+        bpm: Math.min(90, Math.max(65, Math.round(mood.bpm || 74))),
+        scale: mood.scale === "major" ? "major" : "minor",
+        texture:
+          mood.texture === "rain" || mood.texture === "tape"
+            ? mood.texture
+            : "vinyl",
+      },
+      busGain,
+      timerId: null,
+      nextBarTime: 0,
+      barIndex: 0,
+      textureSources: [],
+      textureNodes: [],
+    };
+
+    this.activeMoodLoop = session;
+
+    if (ctx.state === "suspended") {
+      void ctx
+        .resume()
+        .then(() => {
+          if (this.activeMoodLoop?.id === session.id) {
+            this.beginMoodLoopPlayback(session);
+          }
+        })
+        .catch(() => {
+          // 浏览器策略阻止时静默忽略
+        });
+    } else {
+      this.beginMoodLoopPlayback(session);
+    }
+  }
+
+  /**
+   * 平滑淡出并停止黑胶唱片氛围循环伴奏
+   * @param fadeSec 淡出时长（秒）
+   * @param restoreAmbient 是否恢复打字机原有环境底噪（关闭弹窗时为 true，弹窗内暂停时可传 false）
+   */
+  public stopMoodLoop(fadeSec = 0.45, restoreAmbient = true): void {
+    const session = this.activeMoodLoop;
+    this.activeMoodLoop = null;
+
+    if (session) {
+      if (session.timerId !== null) {
+        window.clearInterval(session.timerId);
+        session.timerId = null;
+      }
+
+      if (this.ctx) {
+        const now = this.ctx.currentTime;
+        const safeFade = Math.max(0.04, fadeSec);
+        const stopAt = now + safeFade + 0.04;
+
+        try {
+          session.busGain.gain.cancelScheduledValues(now);
+          session.busGain.gain.setValueAtTime(
+            Math.max(session.busGain.gain.value, 0.0001),
+            now
+          );
+          session.busGain.gain.linearRampToValueAtTime(0.0001, now + safeFade);
+        } catch {
+          // 忽略已断开节点的调度异常
+        }
+
+        for (const src of session.textureSources) {
+          try {
+            src.stop(stopAt);
+          } catch {
+            // ignore
+          }
+        }
+
+        const cleanupDelay = Math.ceil((safeFade + 0.09) * 1000);
+        window.setTimeout(() => {
+          for (const src of session.textureSources) {
+            try {
+              src.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+          for (const node of session.textureNodes) {
+            try {
+              node.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            session.busGain.disconnect();
+          } catch {
+            // ignore
+          }
+        }, cleanupDelay);
+      }
+    }
+
+    if (restoreAmbient) {
+      this.suppressAmbientForVinyl = false;
+      this.syncAmbientState();
+    }
+  }
+
+  private beginMoodLoopPlayback(session: MoodLoopSession): void {
+    if (!this.ctx || this.activeMoodLoop?.id !== session.id) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    session.busGain.gain.cancelScheduledValues(now);
+    session.busGain.gain.setValueAtTime(0.0001, now);
+    session.busGain.gain.linearRampToValueAtTime(1.0, now + 0.55);
+
+    this.attachMoodTexture(session, session.mood.texture);
+
+    session.nextBarTime = now + 0.08;
+    this.scheduleMoodLookahead(session);
+
+    session.timerId = window.setInterval(() => {
+      this.scheduleMoodLookahead(session);
+    }, 120);
+  }
+
+  private attachMoodTexture(session: MoodLoopSession, texture: VinylTexture): void {
+    if (!this.ctx || !this.pinkNoiseBuffer || !this.crackleBuffer) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    if (texture === "vinyl") {
+      const baseNoise = ctx.createBufferSource();
+      baseNoise.buffer = this.pinkNoiseBuffer;
+      baseNoise.loop = true;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(1180, now);
+
+      const baseGain = ctx.createGain();
+      baseGain.gain.setValueAtTime(0.015, now);
+
+      baseNoise.connect(lp);
+      lp.connect(baseGain);
+      baseGain.connect(session.busGain);
+
+      const crackle = ctx.createBufferSource();
+      crackle.buffer = this.crackleBuffer;
+      crackle.loop = true;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1600, now);
+      bp.Q.setValueAtTime(1.1, now);
+
+      const crackleGain = ctx.createGain();
+      crackleGain.gain.setValueAtTime(0.02, now);
+
+      crackle.connect(bp);
+      bp.connect(crackleGain);
+      crackleGain.connect(session.busGain);
+
+      baseNoise.start(now, Math.random() * 2);
+      crackle.start(now, Math.random() * 2);
+
+      session.textureSources.push(baseNoise, crackle);
+      session.textureNodes.push(lp, baseGain, bp, crackleGain);
+    } else if (texture === "rain") {
+      const rain = ctx.createBufferSource();
+      rain.buffer = this.pinkNoiseBuffer;
+      rain.loop = true;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(180, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(840, now);
+
+      const rainGain = ctx.createGain();
+      rainGain.gain.setValueAtTime(0.024, now);
+
+      rain.connect(hp);
+      hp.connect(lp);
+      lp.connect(rainGain);
+      rainGain.connect(session.busGain);
+
+      rain.start(now, Math.random() * 2);
+
+      session.textureSources.push(rain);
+      session.textureNodes.push(hp, lp, rainGain);
+    } else {
+      const hiss = ctx.createBufferSource();
+      hiss.buffer = this.pinkNoiseBuffer;
+      hiss.loop = true;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(300, now);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(1650, now);
+
+      const hissGain = ctx.createGain();
+      hissGain.gain.setValueAtTime(0.014, now);
+
+      hiss.connect(hp);
+      hp.connect(lp);
+      lp.connect(hissGain);
+      hissGain.connect(session.busGain);
+
+      hiss.start(now, Math.random() * 2);
+
+      session.textureSources.push(hiss);
+      session.textureNodes.push(hp, lp, hissGain);
+    }
+  }
+
+  private scheduleMoodLookahead(session: MoodLoopSession): void {
+    if (!this.ctx || this.activeMoodLoop?.id !== session.id) return;
+
+    const lookaheadSec = 0.25;
+    while (session.nextBarTime < this.ctx.currentTime + lookaheadSec) {
+      this.scheduleMoodBar(session, session.nextBarTime);
+    }
+  }
+
+  private scheduleMoodBar(session: MoodLoopSession, barStart: number): void {
+    if (!this.ctx) return;
+
+    const beatSec = 60 / session.mood.bpm;
+    const barSec = beatSec * 4;
+    const progression = LOFI_CHORD_PROGRESSIONS[session.mood.scale];
+    const chord = progression[session.barIndex % progression.length];
+
+    // 1. 温暖低音铺底（第 1 拍主低音 + 第 3.5 拍轻柔过渡）
+    this.playMoodBass(session.busGain, chord.bass, barStart, barSec * 0.88, 0.13);
+    this.playMoodBass(
+      session.busGain,
+      chord.bass * 1.5,
+      barStart + beatSec * 2.5,
+      beatSec * 1.3,
+      0.045
+    );
+
+    // 2. 柔和 Lo-Fi 四声部和弦（带轻微拨弦时间错位，营造电钢琴/毛毡/磁带温暖感）
+    chord.notes.forEach((freq, idx) => {
+      const strumOffset = idx * 0.024 + Math.random() * 0.008;
+      const pan = -0.35 + idx * 0.24;
+      this.playMoodChordNote(
+        session.busGain,
+        freq,
+        barStart + strumOffset,
+        barSec * 0.94,
+        session.mood.texture,
+        pan
+      );
+    });
+
+    // 3. 极轻 Lo-Fi 律动脉冲（第 1 拍与第 3.5 拍软底鼓 + 第 2/4 拍气声轻刷）
+    this.playMoodSoftKick(session.busGain, barStart, 0.11);
+    this.playMoodSoftKick(session.busGain, barStart + beatSec * 2.5, 0.065);
+    this.playMoodBrush(session.busGain, barStart + beatSec, 0.028);
+    this.playMoodBrush(session.busGain, barStart + beatSec * 3, 0.024);
+
+    session.barIndex = (session.barIndex + 1) % progression.length;
+    session.nextBarTime += barSec;
+  }
+
+  private playMoodChordNote(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    texture: VinylTexture,
+    pan: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const drift = texture === "tape" ? (Math.random() - 0.5) * 6 : (Math.random() - 0.5) * 2;
+    const oscA = ctx.createOscillator();
+    oscA.type = texture === "rain" ? "sine" : "triangle";
+    oscA.frequency.setValueAtTime(freq, startTime);
+    oscA.detune.setValueAtTime(-3 + drift, startTime);
+
+    const oscB = ctx.createOscillator();
+    oscB.type = "sine";
+    oscB.frequency.setValueAtTime(freq, startTime);
+    oscB.detune.setValueAtTime(3.2 + drift, startTime);
+
+    const gainA = ctx.createGain();
+    gainA.gain.setValueAtTime(texture === "tape" ? 0.42 : 0.34, startTime);
+
+    const gainB = ctx.createGain();
+    gainB.gain.setValueAtTime(0.66, startTime);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    const startCutoff = texture === "rain" ? 920 : texture === "tape" ? 1040 : 1220;
+    filter.frequency.setValueAtTime(startCutoff, startTime);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(420, startCutoff * 0.52),
+      startTime + duration
+    );
+    filter.Q.setValueAtTime(0.6, startTime);
+
+    const env = ctx.createGain();
+    const peak = texture === "tape" ? 0.062 : 0.068;
+    const attack = texture === "tape" ? 0.085 : 0.045;
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peak, startTime + attack);
+    env.gain.exponentialRampToValueAtTime(peak * 0.56, startTime + duration * 0.52);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    oscA.connect(gainA);
+    oscB.connect(gainB);
+    gainA.connect(filter);
+    gainB.connect(filter);
+    filter.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    const stopAt = startTime + duration + 0.05;
+    oscA.start(startTime);
+    oscB.start(startTime);
+    oscA.stop(stopAt);
+    oscB.stop(stopAt);
+
+    oscA.onended = () => {
+      oscA.disconnect();
+      oscB.disconnect();
+      gainA.disconnect();
+      gainB.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  private playMoodBass(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(240, startTime);
+    filter.Q.setValueAtTime(0.6, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.04);
+    env.gain.exponentialRampToValueAtTime(peakGain * 0.55, startTime + duration * 0.5);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(destination);
+
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.04);
+
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    };
+  }
+
+  private playMoodSoftKick(
+    destination: AudioNode,
+    startTime: number,
+    peakGain: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(102, startTime);
+    osc.frequency.exponentialRampToValueAtTime(44, startTime + 0.11);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(180, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.24);
+
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(destination);
+
+    osc.start(startTime);
+    osc.stop(startTime + 0.27);
+
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    };
+  }
+
+  private playMoodBrush(
+    destination: AudioNode,
+    startTime: number,
+    peakGain: number
+  ): void {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const duration = 0.09;
+
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(3100, startTime);
+    bp.Q.setValueAtTime(1.2, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    source.connect(bp);
+    bp.connect(env);
+    env.connect(destination);
+
+    source.start(startTime, Math.random() * 0.75, duration + 0.02);
+
+    source.onended = () => {
+      source.disconnect();
+      bp.disconnect();
+      env.disconnect();
+    };
+  }
+
+  /**
+   * 页面卸载时清理持续运行的环境底噪与唱片氛围循环节点
    */
   public disposeAmbient(): void {
+    this.stopMoodLoop(0.05, false);
     this.stopAmbientGraph(0.05);
   }
 
