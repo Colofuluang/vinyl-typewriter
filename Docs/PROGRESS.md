@@ -1,8 +1,8 @@
 # 项目进度存档点 (PROGRESS.md)
 
 ## 当前状态
-- **当前阶段**：已完成 **Step 6：一键保存高清黑胶海报**，并验收通过。
-- **下一步任务**：执行 `PLAN.md` 中的 **Step 7：上线检查与 Vercel 部署**。
+- **当前阶段**：已完成 **Step 7：上线检查与部署准备**，**v1.0 本地交付闭环完成**（`@vercel/analytics` 埋点接入、《焚决》第五章安全自检、`npm run build` 零报错构建与 `README.md` 均已验收通过）。
+- **下一步任务**：推送代码至远程仓库并在 Vercel 配置 `DEEPSEEK_API_KEY` 与开启 Web Analytics，完成公网回归测试与作品集展示。
 
 ## 阶段进度
 - [x] 立项三问与视觉定调（复古胶片 / 黑胶温暖风）
@@ -13,7 +13,7 @@
 - [x] Step 4：AI 压片后端接口与网安护栏
 - [x] Step 5：黑胶唱片卡片 UI 与氛围循环播放
 - [x] Step 6：一键保存高清黑胶海报
-- [ ] Step 7：上线检查与 Vercel 部署
+- [x] Step 7：上线检查与 Vercel 部署（本地上线自检、埋点接入与部署文档已交付，待推 Vercel 公网验收）
 
 ## 核心文件职责（开发过程中持续维护）
 | 文件路径 | 职责说明 |
@@ -22,9 +22,10 @@
 | `Docs/PLAN.md` | 7 步原子开发路线图 |
 | `Docs/RULES.md` | 协作铁律与工程避坑红线 |
 | `Docs/PROGRESS.md` | 当前进度与文件地图（本文件） |
+| `README.md` | 项目精炼说明文档（项目亮点、热/冷路径分层架构、本地运行步骤与 Vercel 环境变量及 Analytics 配置指引） |
 | `.env.example` | 服务端环境变量模板（`DEEPSEEK_API_KEY`），`.gitignore` 忽略 `.env*` 并放行本模板 |
-| `package.json` | 项目配置（`vinyl-typewriter`）与 Next.js / Tailwind / `lucide-react` / `html-to-image` 依赖 |
-| `app/layout.tsx` | 根布局、页面元信息与基础语言配置 |
+| `package.json` | 项目配置（`vinyl-typewriter`）与 Next.js / Tailwind / `lucide-react` / `html-to-image` / `@vercel/analytics` 依赖 |
+| `app/layout.tsx` | 根布局、页面元信息、基础语言配置，以及 `@vercel/analytics/next` 的 `<Analytics />` 轻量埋点挂载 |
 | `app/globals.css` | 复古胶片三套主题（`vinyl` / `rain` / `tape`）配色变量、系统衬线/等宽字体兜底、黑胶同心圆底纹、胶片颗粒层，以及黑胶旋转与弹窗升起动画 |
 | `app/page.tsx` | 首屏极简打字机页面（Canvas 暖光背景、三套主题与环境底噪/静音联动、中文 IME 防误触、静默打字节奏采集、「压制黑胶」`/api/press-vinyl` 联调，以及接入 `VinylCardModal` 并在弹窗打开时失焦拦截底层打字音效） |
 | `app/api/press-vinyl/route.ts` | AI 压片服务端路由（原生 `fetch` 对接 DeepSeek `deepseek-chat` + `json_object` + `max_tokens: 300`；实现 5~300 字与参数清洗、XML 标签隔离防 Prompt Injection、单 IP 每日 10 次限流、10 秒超时中断与异常兜底降级） |
