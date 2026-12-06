@@ -2262,20 +2262,64 @@ class VinylAudioEngine {
   }
 
   /**
-   * 键盘琴房单音播放：按十二平均律复用现有 vinyl / rain / tape 三套复古音色与防爆音限制器
-   * 即使静音状态也返回 KeySoundResult，供背景暖光画布与示波器联动
+   * 键盘琴房单音 + 可选柔和左手伴奏和弦播放：
+   * - 解除白键限制，支持完整十二平均律（含黑键）并复用 vinyl / rain / tape 三套复古音色
+   * - 当存在 harmony 时，以略低音量与极轻自然错拍（14ms）同步铺底左手和弦，经由现有 limiter 防爆音
+   * - 支持可选 gainScale（默认 1.0，漏拍柔声代奏时可传 0.45 保持治愈不断流）
+   * - 即使静音状态也返回 KeySoundResult，供背景暖光画布与示波器联动
    */
-  public playPianoNote(midi: number, normalizedX?: number): KeySoundResult {
-    const safeMidi = Math.min(96, Math.max(36, Math.round(midi)));
+  public playPianoNote(
+    midi: number,
+    normalizedX?: number,
+    harmony?: readonly number[],
+    gainScale = 1.0
+  ): KeySoundResult {
+    const safeMidi = Math.min(96, Math.max(28, Math.round(midi)));
+    const safeGainScale =
+      typeof gainScale === "number" && Number.isFinite(gainScale)
+        ? Math.min(1.25, Math.max(0.08, gainScale))
+        : 1.0;
     const freq = midiToFreq(safeMidi);
-    const pitchRatio = Math.min(1, Math.max(0, (safeMidi - 48) / (83 - 48)));
+    const pitchRatio = Math.min(1, Math.max(0, (safeMidi - 48) / (84 - 48)));
     const panX =
       typeof normalizedX === "number" && Number.isFinite(normalizedX)
         ? Math.min(1, Math.max(0, normalizedX))
-        : 0.1 + pitchRatio * 0.8;
+        : 0.14 + pitchRatio * 0.72;
     const brightness = 0.94 + pitchRatio * 0.16;
 
-    this.playThemeNote(freq, panX, brightness);
+    // 主旋律单音
+    this.playThemeNote(freq, panX, brightness, safeGainScale, 0);
+
+    // 可选柔和左手伴奏和弦（克制低音量 + 温暖低通 + 轻微错拍琶音感）
+    if (Array.isArray(harmony) && harmony.length > 0) {
+      const validHarmony = harmony
+        .filter((h) => typeof h === "number" && Number.isFinite(h))
+        .slice(0, 4)
+        .map((h) => Math.min(84, Math.max(28, Math.round(h))))
+        .sort((a, b) => a - b);
+
+      const perVoiceGain =
+        validHarmony.length === 1
+          ? 0.48
+          : validHarmony.length === 2
+            ? 0.4
+            : validHarmony.length === 3
+              ? 0.34
+              : 0.29;
+
+      validHarmony.forEach((hMidi, idx) => {
+        const hFreq = midiToFreq(hMidi);
+        const hPanX = Math.min(0.56, 0.2 + idx * 0.11);
+        const hDelay = idx * 0.014;
+        this.playThemeNote(
+          hFreq,
+          hPanX,
+          brightness * 0.76,
+          perVoiceGain * safeGainScale,
+          hDelay
+        );
+      });
+    }
 
     const pitchClasses = [
       "C",
@@ -2300,6 +2344,73 @@ class VinylAudioEngine {
       pitchRatio,
       frequency: freq,
       label: `${pitchClass}${octave}`,
+    };
+  }
+
+  /**
+   * 黑胶星轨极克制节拍心跳（类似复古黑胶心跳 / 软木鱼轻拍）：
+   * - 用于 4 拍预备拍 Count-in 与可选节拍托底
+   * - 统一汇入 voiceBus -> warmthFilter -> limiter -> masterGain（防爆音且响应主静音）
+   */
+  public playOrbitPulse(isDownbeat = false): void {
+    this.unlock();
+    if (this.muted || !this.ctx || !this.voiceBus) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 1. 柔和低频主体（正弦微下滑，模拟软木鱼 / 温暖心跳）
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = "sine";
+    const startFreq = isDownbeat ? 176 : 142;
+    const endFreq = isDownbeat ? 94 : 84;
+    const bodyDur = isDownbeat ? 0.105 : 0.075;
+    bodyOsc.frequency.setValueAtTime(startFreq, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.038);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(isDownbeat ? 460 : 360, now);
+    filter.Q.setValueAtTime(0.65, now);
+
+    const bodyEnv = ctx.createGain();
+    bodyEnv.gain.setValueAtTime(0.0001, now);
+    bodyEnv.gain.linearRampToValueAtTime(isDownbeat ? 0.135 : 0.08, now + 0.005);
+    bodyEnv.gain.exponentialRampToValueAtTime(0.0001, now + bodyDur);
+
+    bodyOsc.connect(filter);
+    filter.connect(bodyEnv);
+    bodyEnv.connect(this.voiceBus);
+
+    // 2. 重拍极轻木质泛音点缀（让笔记本扬声器也能听出清晰但不刺耳的重拍区分）
+    let rimOsc: OscillatorNode | null = null;
+    let rimEnv: GainNode | null = null;
+    if (isDownbeat) {
+      rimOsc = ctx.createOscillator();
+      rimOsc.type = "triangle";
+      rimOsc.frequency.setValueAtTime(340, now);
+      rimOsc.frequency.exponentialRampToValueAtTime(220, now + 0.024);
+
+      rimEnv = ctx.createGain();
+      rimEnv.gain.setValueAtTime(0.0001, now);
+      rimEnv.gain.linearRampToValueAtTime(0.024, now + 0.004);
+      rimEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+
+      rimOsc.connect(rimEnv);
+      rimEnv.connect(filter);
+      rimOsc.start(now);
+      rimOsc.stop(now + 0.042);
+    }
+
+    bodyOsc.start(now);
+    bodyOsc.stop(now + bodyDur + 0.02);
+
+    bodyOsc.onended = () => {
+      bodyOsc.disconnect();
+      rimOsc?.disconnect();
+      rimEnv?.disconnect();
+      filter.disconnect();
+      bodyEnv.disconnect();
     };
   }
 
@@ -2428,14 +2539,16 @@ class VinylAudioEngine {
   private playThemeNote(
     freq: number,
     normalizedX: number,
-    brightness: number
+    brightness: number,
+    gainScale = 1.0,
+    delaySec = 0
   ): void {
     if (this.theme === "rain") {
-      this.playFeltPianoNote(freq, normalizedX, brightness);
+      this.playFeltPianoNote(freq, normalizedX, brightness, gainScale, delaySec);
     } else if (this.theme === "tape") {
-      this.playTapePadNote(freq, normalizedX, brightness);
+      this.playTapePadNote(freq, normalizedX, brightness, gainScale, delaySec);
     } else {
-      this.playElectricPianoNote(freq, normalizedX, brightness);
+      this.playElectricPianoNote(freq, normalizedX, brightness, gainScale, delaySec);
     }
   }
 
@@ -2445,17 +2558,20 @@ class VinylAudioEngine {
   private playElectricPianoNote(
     freq: number,
     normalizedX: number,
-    brightness: number
+    brightness: number,
+    gainScale = 1.0,
+    delaySec = 0
   ): void {
     this.unlock();
     if (this.muted || !this.ctx || !this.voiceBus) return;
 
     const ctx = this.ctx;
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + Math.max(0, delaySec);
 
     const humanize = 0.92 + Math.random() * 0.16;
-    const peakGain = 0.21 * humanize;
-    const decayTime = 0.72 - normalizedX * 0.18;
+    const peakGain = 0.21 * humanize * gainScale;
+    const sustainFactor = gainScale < 0.9 ? 1.32 : 1.0;
+    const decayTime = (0.72 - normalizedX * 0.18) * sustainFactor;
 
     const sineOsc = ctx.createOscillator();
     sineOsc.type = "sine";
@@ -2534,17 +2650,20 @@ class VinylAudioEngine {
   private playFeltPianoNote(
     freq: number,
     normalizedX: number,
-    brightness: number
+    brightness: number,
+    gainScale = 1.0,
+    delaySec = 0
   ): void {
     this.unlock();
     if (this.muted || !this.ctx || !this.voiceBus) return;
 
     const ctx = this.ctx;
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + Math.max(0, delaySec);
 
     const humanize = 0.9 + Math.random() * 0.16;
-    const peakGain = 0.2 * humanize;
-    const decayTime = 0.92 - normalizedX * 0.2;
+    const peakGain = 0.2 * humanize * gainScale;
+    const sustainFactor = gainScale < 0.9 ? 1.32 : 1.0;
+    const decayTime = (0.92 - normalizedX * 0.2) * sustainFactor;
 
     // 1. 纯净正弦基频（像加了毛毡弱音踏板的温润琴弦）
     const bodyOsc = ctx.createOscillator();
@@ -2612,17 +2731,20 @@ class VinylAudioEngine {
   private playTapePadNote(
     freq: number,
     normalizedX: number,
-    brightness: number
+    brightness: number,
+    gainScale = 1.0,
+    delaySec = 0
   ): void {
     this.unlock();
     if (this.muted || !this.ctx || !this.voiceBus) return;
 
     const ctx = this.ctx;
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + Math.max(0, delaySec);
 
     const humanize = 0.92 + Math.random() * 0.14;
-    const peakGain = 0.165 * humanize;
-    const decayTime = 0.96 - normalizedX * 0.16;
+    const peakGain = 0.165 * humanize * gainScale;
+    const sustainFactor = gainScale < 0.9 ? 1.28 : 1.0;
+    const decayTime = (0.96 - normalizedX * 0.16) * sustainFactor;
 
     // 轻微模拟磁带音高漂移（Warm Detune Pair）
     const drift = (Math.random() - 0.5) * 4;

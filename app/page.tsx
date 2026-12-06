@@ -420,7 +420,11 @@ export default function HomePage() {
       />
 
       {/* 顶部极简导航栏 */}
-      <header className="relative z-20 flex w-full flex-wrap items-center justify-between gap-3 px-6 py-5 sm:px-10 sm:py-6">
+      <header
+        className={`relative z-20 flex w-full flex-wrap items-center justify-between gap-3 px-6 sm:px-10 ${
+          mode === "piano" ? "py-3.5 sm:py-4" : "py-5 sm:py-6"
+        }`}
+      >
         <div className="flex items-center gap-3 sm:gap-4">
           <div className="flex items-center gap-2.5 select-none">
             <span className="h-2 w-2 rounded-full bg-[var(--accent-primary)] opacity-85 transition-colors duration-300" />
@@ -540,7 +544,11 @@ export default function HomePage() {
       </header>
 
       {/* 中央主交互区：写字模式 vs 键盘琴房模式 */}
-      <main className="relative z-20 flex flex-1 flex-col items-center justify-center px-6 py-4 sm:px-10">
+      <main
+        className={`relative z-20 flex flex-1 flex-col items-center justify-center px-6 sm:px-10 ${
+          mode === "piano" ? "py-1.5" : "py-4"
+        }`}
+      >
         {mode === "write" ? (
           <div className="flex w-full max-w-2xl flex-col items-center">
             <textarea
@@ -577,10 +585,16 @@ export default function HomePage() {
       </main>
 
       {/* 底部硬件仪表区（双模式复用模拟示波器）与写字压片操作区 */}
-      <footer className="relative z-20 flex flex-col items-center gap-3.5 px-6 pb-8 sm:pb-10">
+      <footer
+        className={`relative z-20 flex flex-col items-center gap-3 px-6 ${
+          mode === "piano" ? "pb-4 sm:pb-5" : "pb-8 sm:pb-10"
+        }`}
+      >
         <section
           aria-label="复古模拟示波器与音符仪表"
-          className="mb-1 flex w-full max-w-lg flex-col gap-2 select-none"
+          className={`flex w-full max-w-lg flex-col select-none ${
+            mode === "piano" ? "gap-1.5" : "mb-1 gap-2"
+          }`}
         >
           <AnalogOscilloscope
             theme={activeTheme}
@@ -628,7 +642,7 @@ export default function HomePage() {
             </div>
           ) : (
             <p className="text-center font-mono text-[11px] tracking-[0.12em] text-[var(--text-muted)]">
-              Q~U 高音 · A~J 中音 · Z~M 低音 · 跟随琥珀提示灯按键或点击琴键
+              D · F · J · K 双手盲打四轨 · 光条落线悬停等你按下，支持点击轨道
             </p>
           )}
         </section>
