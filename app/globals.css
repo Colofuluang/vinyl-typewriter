@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+:root {
+  --bg-base: #141312;
+  --bg-elevated: #1c1a18;
+  --bg-surface: #221f1c;
+  --text-primary: #ede6d8;
+  --text-secondary: #a89e8e;
+  --text-muted: #766d61;
+  --accent-amber: #d49a6a;
+  --accent-terracotta: #b86b52;
+  --border-copper: #2e2a26;
+
+  --font-serif-stack: "Playfair Display", "Noto Serif SC", "Songti SC", "STSong",
+    "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --font-mono-stack: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
+    Monaco, Consolas, monospace;
+}
+
+@theme inline {
+  --font-serif: var(--font-serif-stack);
+  --font-mono: var(--font-mono-stack);
+}
+
+html,
+body {
+  height: 100%;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-serif-stack);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: rgba(212, 154, 106, 0.28);
+  color: var(--text-primary);
+}
+
+/* 复古黑胶同心圆底纹 + 暖光晕底色 */
+.vinyl-backdrop {
+  background-color: var(--bg-base);
+  background-image: radial-gradient(
+      circle at 50% 48%,
+      rgba(212, 154, 106, 0.055) 0%,
+      rgba(28, 26, 24, 0.45) 42%,
+      rgba(20, 19, 18, 0.96) 78%
+    ),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      rgba(237, 230, 216, 0.018) 0px,
+      rgba(237, 230, 216, 0.018) 1px,
+      transparent 1px,
+      transparent 11px
+    );
+}
+
+/* 极淡胶片微颗粒层 */
+.film-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.032;
+}
+
+/* 隐藏文本域滚动条但保留滚动能力 */
+.typewriter-textarea::-webkit-scrollbar {
+  width: 4px;
+}
+
+.typewriter-textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.typewriter-textarea::-webkit-scrollbar-thumb {
+  background: rgba(168, 158, 142, 0.22);
+  border-radius: 9999px;
+}
