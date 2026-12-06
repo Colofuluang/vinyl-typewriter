@@ -31,14 +31,16 @@ type StageStatus =
   | "demo"
   | "completed";
 type NoteTriggerState = "pending" | "hit" | "auto";
+type FireworkThemeKey = "champagne" | "silverBlue" | "warmCoral";
 
 interface ScheduledNote {
   index: number;
   beatTime: number;
   timeMs: number;
   midi: number;
-  lane: number; // 0..7 对应 8 条纵深音轨（左低右高）
-  wx: number; // 对应轨道中心的世界 X 坐标
+  nx: number; // 0.14..0.86 在夜谷星海中的归一化水平坐标
+  ny: number; // 0.18..0.64 在屏幕中上部 16%~68% 间的归一化垂直坐标
+  depth: number; // 0.82..1.16 轻盈三维层次感
   harmony?: readonly number[];
   hasHarmony: boolean;
   primaryLabel: string;
@@ -46,168 +48,153 @@ interface ScheduledNote {
   normalizedX: number;
 }
 
-interface SkyStar {
-  x: number; // 0..1
-  y: number; // 0..0.28（地平线以上夜空）
+interface AmbientStar {
+  nx: number;
+  ny: number;
   radius: number;
   baseAlpha: number;
   twinkleSpeed: number;
   twinklePhase: number;
-  tint: "cool" | "warm" | "white";
+  tint: "warm" | "cool" | "white";
 }
 
-interface SceneryPine {
-  side: -1 | 1;
-  wx: number;
-  zOffset: number; // 0..SCENERY_LOOP_Z
-  height: number; // 世界高度单位
-  width: number; // 世界宽度单位
-  tiers: 2 | 3;
-  shade: number; // 0..1 深浅微差
-}
-
-interface SceneryLake {
-  side: -1 | 1;
-  innerWx: number;
-  outerWx: number;
-  zStart: number; // 0..SCENERY_LOOP_Z
-  zLength: number;
-  shimmerPhase: number;
-}
-
-interface SceneryLight {
-  side: -1 | 1;
-  wx: number;
-  wy: number;
-  zOffset: number;
-  radius: number;
-  flickerPhase: number;
-  hasReflection: boolean;
-}
-
-interface SceneryFirefly {
-  side: -1 | 1;
-  wx: number;
-  wy: number;
-  zOffset: number;
-  swayAmpX: number;
-  swayAmpY: number;
-  swaySpeed: number;
+interface BokehOrb {
+  nx: number;
+  ny: number;
+  radiusRatio: number; // 相对 min(w, h) 的大光圈失焦半径比例
+  driftAmpX: number;
+  driftAmpY: number;
+  driftSpeed: number;
   phase: number;
-  size: number;
+  parallaxScale: number;
+  colorInner: string;
+  colorOuter: string;
 }
 
-interface StarburstFlare {
-  lane: number;
-  wx: number;
-  beatTime: number;
+interface TrailPoint {
+  x: number;
+  y: number;
+  ts: number;
+}
+
+interface CoreFlash {
+  x: number;
+  y: number;
   bornAt: number;
   durationMs: number;
+  theme: FireworkThemeKey;
   hasHarmony: boolean;
   kind: "hit" | "auto" | "tap";
 }
 
-interface PerspectiveRing {
-  wx: number;
-  beatTime: number;
+interface AmbientSceneFlash {
+  nx: number; // 0..1 命中水平归一化坐标，用来照亮正下方峡谷云雾
+  ny: number;
   bornAt: number;
   durationMs: number;
-  maxWorldRadius: number;
-  delayMs: number;
-  color: "gold" | "blue" | "soft";
+  intensity: number;
+  theme: FireworkThemeKey;
 }
 
-interface ChainedLightArc {
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
-  ctrlX: number;
-  ctrlY: number;
-  bornAt: number;
-  durationMs: number;
-  hasHarmony: boolean;
-}
-
-interface FloatingGlyph {
+interface FireworkSpark {
   x: number;
   y: number;
-  glyph: "♪" | "♫";
-  vy: number;
-  swayAmp: number;
-  swayFreq: number;
-  phase: number;
-  bornAt: number;
-  lifeMs: number;
-  size: number;
-  color: "gold" | "blue";
-}
-
-interface LaneFlash {
-  lane: number;
-  bornAt: number;
-  durationMs: number;
-  hasHarmony: boolean;
-}
-
-interface BurstParticle {
-  x: number;
-  y: number;
-  prevX: number;
-  prevY: number;
   vx: number;
   vy: number;
   drag: number;
-  size: number;
+  gravity: number;
   bornAt: number;
   lifeMs: number;
-  color: string;
-  glowColor: string;
-}
-
-interface LastHitAnchor {
-  x: number;
-  y: number;
-  timeMs: number;
+  size: number;
+  headColor: string;
+  trailRgb: string; // "r, g, b"
+  glitterRgb: string;
+  hasGlitter: boolean;
+  glitterPhase: number;
+  glitterFreq: number;
+  trailX: Float32Array;
+  trailY: Float32Array;
+  trailLen: number;
+  trailHead: number;
 }
 
 const AI_PROMPT_MIN_LENGTH = 2;
 const AI_PROMPT_MAX_LENGTH = 120;
 
-/** 3D 透视投影与舞台常量 */
-const HORIZON_Y_RATIO = 0.24; // 地平线位于屏幕上缘约 24%
-const JUDGE_Y_RATIO = 0.78; // 近景发光判定带位于屏幕下方约 78%
-const LANE_COUNT = 8; // 8 条平行微光纵深轨道（7~9 条区间）
-const ROAD_HALF_WIDTH = 4.4; // 音轨大道半宽（世界坐标单位）
-const LANE_WIDTH = (ROAD_HALF_WIDTH * 2) / LANE_COUNT;
-
-const Z_JUDGE = 3.2; // 判定带所在 Z 深度（此处透视缩放为 1.0）
-const Z_NEAR_CLIP = 1.95; // 近景裁剪面（略低于屏幕底边）
-const Z_FOG_START = 14.5; // 远景夜雾开始柔和淡入的 Z 深度
-const Z_MAX = 44.0; // 消失点远景最大可视 Z 深度
-const Z_UNITS_PER_BEAT = 4.5; // 每拍沿 Z 轴推进的世界深度
-const SCENERY_LOOP_Z = Z_MAX - Z_NEAR_CLIP; // 两侧夜景循环深度区间
-
-/** 节奏判定与粒子性能硬上限 */
-const COUNTIN_BEATS = 4; // 开曲前 4 拍轻柔预备拍（4 -> 3 -> 2 -> 1）
+/** 节奏判定与 60fps 性能上限常量 */
+const COUNTIN_BEATS = 4; // 4 拍柔和预备拍
 const HIT_WINDOW_MS = 220; // ±220ms 宽松治愈命中窗口
-const AUTO_PLAY_LAG_MS = 180; // 漏拍超过 +180ms 柔声代奏不断流
-const AUTO_PLAY_GAIN_SCALE = 0.45; // 漏拍柔和音量缩放
-const MAX_ACTIVE_PARTICLES = 180; // 总粒子上限 ≤ 180 保证 60fps
-const MAX_ACTIVE_FLARES = 18;
-const MAX_ACTIVE_RINGS = 24;
-const MAX_ACTIVE_ARCS = 10;
-const MAX_ACTIVE_GLYPHS = 24;
-const MAX_LANE_FLASHES = 14;
-const CHAIN_ARC_MAX_GAP_MS = 2600; // 两次命中间隔在 2.6 秒内拉出流光弧线
+const AUTO_PLAY_LAG_MS = 180; // 漏拍 +180ms 后 0.45 柔和代奏不断流
+const AUTO_PLAY_GAIN_SCALE = 0.45;
 
-const PARTICLE_PALETTE = [
-  { core: "#FFF8E4", glow: "rgba(255, 224, 148, 0.85)" },
-  { core: "#F9D686", glow: "rgba(247, 198, 102, 0.82)" },
-  { core: "#FFEBB8", glow: "rgba(255, 214, 128, 0.78)" },
-  { core: "#CBE6FF", glow: "rgba(148, 198, 255, 0.82)" },
-  { core: "#9FD0FF", glow: "rgba(116, 178, 255, 0.78)" },
-] as const;
+const WISP_TRAIL_MAX_POINTS = 46; // 探索光团丝绸发光尾迹采样点上限
+const SPARK_HISTORY_SIZE = 9; // 单根烟花火花连续弯曲尾迹采样点数
+const MAX_ACTIVE_SPARKS = 260; // 同屏活跃烟花粒子硬上限，确保 60fps 丝滑
+const MAX_CORE_FLASHES = 18;
+const MAX_AMBIENT_FLASHES = 6;
+const PARALLAX_MAX_PX = 14; // 随探索光团联动的视差位移 ±14px
+
+const FIREWORK_THEMES: Record<
+  FireworkThemeKey,
+  {
+    coreBright: string;
+    coreMid: string;
+    ringRgb: string;
+    ambientSkyRgb: string;
+    ambientValleyRgb: string;
+    sparkPalette: readonly {
+      head: string;
+      trailRgb: string;
+      glitterRgb: string;
+    }[];
+  }
+> = {
+  champagne: {
+    coreBright: "rgba(255, 252, 240, 1)",
+    coreMid: "rgba(248, 214, 148, 0.72)",
+    ringRgb: "248, 216, 152",
+    ambientSkyRgb: "244, 206, 138",
+    ambientValleyRgb: "218, 174, 112",
+    sparkPalette: [
+      { head: "#FFF9E8", trailRgb: "252, 224, 162", glitterRgb: "255, 246, 214" },
+      { head: "#F7D996", trailRgb: "238, 192, 118", glitterRgb: "255, 236, 186" },
+      { head: "#FFECC4", trailRgb: "226, 180, 116", glitterRgb: "255, 248, 224" },
+      { head: "#E8EEF8", trailRgb: "198, 214, 240", glitterRgb: "238, 246, 255" },
+    ],
+  },
+  silverBlue: {
+    coreBright: "rgba(248, 252, 255, 1)",
+    coreMid: "rgba(164, 204, 248, 0.72)",
+    ringRgb: "172, 210, 252",
+    ambientSkyRgb: "152, 196, 244",
+    ambientValleyRgb: "126, 168, 222",
+    sparkPalette: [
+      { head: "#F4F9FF", trailRgb: "184, 218, 255", glitterRgb: "240, 248, 255" },
+      { head: "#C8E2FF", trailRgb: "140, 186, 244", glitterRgb: "216, 236, 255" },
+      { head: "#E0ECFF", trailRgb: "162, 200, 242", glitterRgb: "244, 250, 255" },
+      { head: "#FFF2D6", trailRgb: "244, 212, 154", glitterRgb: "255, 244, 212" },
+    ],
+  },
+  warmCoral: {
+    coreBright: "rgba(255, 248, 242, 1)",
+    coreMid: "rgba(242, 172, 146, 0.72)",
+    ringRgb: "242, 178, 152",
+    ambientSkyRgb: "236, 168, 142",
+    ambientValleyRgb: "212, 144, 120",
+    sparkPalette: [
+      { head: "#FFF4EC", trailRgb: "248, 188, 160", glitterRgb: "255, 238, 224" },
+      { head: "#F2B69E", trailRgb: "232, 154, 128", glitterRgb: "255, 224, 206" },
+      { head: "#FFE4C8", trailRgb: "246, 204, 154", glitterRgb: "255, 244, 220" },
+      { head: "#F7D9A6", trailRgb: "234, 186, 132", glitterRgb: "255, 242, 214" },
+    ],
+  },
+};
+
+const THEME_ROTATION: readonly FireworkThemeKey[] = [
+  "champagne",
+  "silverBlue",
+  "warmCoral",
+];
 
 function createSeededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -220,165 +207,89 @@ function createSeededRandom(seed: number): () => number {
   };
 }
 
-function laneToWorldX(lane: number): number {
-  return -ROAD_HALF_WIDTH + (lane + 0.5) * LANE_WIDTH;
-}
-
-/**
- * 远景夜雾平滑淡入系数：
- * 在地平线消失点附近（Z_MAX -> Z_FOG_START）按平滑曲线由 0 渐显至 1，
- * 并在近景越过镜头底部（Z_JUDGE -> Z_NEAR_CLIP）时柔和淡出，杜绝生硬弹出。
- */
-function getDepthFogAlpha(wz: number): number {
-  if (wz >= Z_MAX || wz <= Z_NEAR_CLIP) return 0;
-
-  let farAlpha = 1;
-  if (wz > Z_FOG_START) {
-    const t = Math.max(0, Math.min(1, (Z_MAX - wz) / (Z_MAX - Z_FOG_START)));
-    // 平滑 S 曲线叠加轻微幂次，让远处从夜雾中如电影长镜头般缓缓浮现
-    const smooth = t * t * (3 - 2 * t);
-    farAlpha = smooth * Math.pow(t, 0.45);
-  }
-
-  let nearAlpha = 1;
-  if (wz < Z_JUDGE * 0.86) {
-    const nt = Math.max(
-      0,
-      Math.min(1, (wz - Z_NEAR_CLIP) / (Z_JUDGE * 0.86 - Z_NEAR_CLIP))
-    );
-    nearAlpha = nt * nt;
-  }
-
-  return farAlpha * nearAlpha;
-}
-
-/**
- * 预生成深空星尘与两侧夜色山湖风景（确定性分布，零每帧对象分配）
- */
-function generateSkyStars(): SkyStar[] {
-  const rand = createSeededRandom(20260415);
-  const stars: SkyStar[] = [];
-  for (let i = 0; i < 86; i++) {
-    const tintPick = rand();
-    const tint: SkyStar["tint"] =
-      tintPick < 0.5 ? "cool" : tintPick < 0.8 ? "white" : "warm";
+function generateAmbientStars(): AmbientStar[] {
+  const rand = createSeededRandom(20261206);
+  const stars: AmbientStar[] = [];
+  for (let i = 0; i < 62; i++) {
+    const pick = rand();
     stars.push({
-      x: rand(),
-      y: 0.015 + rand() * 0.235,
+      nx: 0.03 + rand() * 0.94,
+      ny: 0.04 + rand() * 0.62,
       radius: 0.55 + rand() * 1.15,
-      baseAlpha: 0.14 + rand() * 0.42,
-      twinkleSpeed: 0.5 + rand() * 1.5,
+      baseAlpha: 0.14 + rand() * 0.34,
+      twinkleSpeed: 0.45 + rand() * 1.35,
       twinklePhase: rand() * Math.PI * 2,
-      tint,
+      tint: pick < 0.45 ? "warm" : pick < 0.8 ? "cool" : "white",
     });
   }
   return stars;
 }
 
-function generatePassingScenery(): {
-  pines: SceneryPine[];
-  lakes: SceneryLake[];
-  lights: SceneryLight[];
-  fireflies: SceneryFirefly[];
-} {
-  const rand = createSeededRandom(20260824);
+/** 前景 5 颗极大极柔的失焦散景光斑（Bokeh），拉出电影大光圈景深 */
+const FOREGROUND_BOKEH_ORBS: readonly BokehOrb[] = [
+  {
+    nx: 0.11,
+    ny: 0.78,
+    radiusRatio: 0.18,
+    driftAmpX: 16,
+    driftAmpY: 10,
+    driftSpeed: 0.22,
+    phase: 0.4,
+    parallaxScale: 1.9,
+    colorInner: "rgba(244, 206, 148, 0.075)",
+    colorOuter: "rgba(244, 206, 148, 0)",
+  },
+  {
+    nx: 0.89,
+    ny: 0.24,
+    radiusRatio: 0.16,
+    driftAmpX: 14,
+    driftAmpY: 12,
+    driftSpeed: 0.19,
+    phase: 1.9,
+    parallaxScale: 1.65,
+    colorInner: "rgba(164, 202, 248, 0.065)",
+    colorOuter: "rgba(164, 202, 248, 0)",
+  },
+  {
+    nx: 0.84,
+    ny: 0.82,
+    radiusRatio: 0.21,
+    driftAmpX: 18,
+    driftAmpY: 11,
+    driftSpeed: 0.16,
+    phase: 3.1,
+    parallaxScale: 2.1,
+    colorInner: "rgba(238, 178, 146, 0.062)",
+    colorOuter: "rgba(238, 178, 146, 0)",
+  },
+  {
+    nx: 0.16,
+    ny: 0.21,
+    radiusRatio: 0.14,
+    driftAmpX: 12,
+    driftAmpY: 9,
+    driftSpeed: 0.25,
+    phase: 4.5,
+    parallaxScale: 1.5,
+    colorInner: "rgba(184, 212, 250, 0.055)",
+    colorOuter: "rgba(184, 212, 250, 0)",
+  },
+  {
+    nx: 0.52,
+    ny: 0.88,
+    radiusRatio: 0.17,
+    driftAmpX: 15,
+    driftAmpY: 8,
+    driftSpeed: 0.18,
+    phase: 5.4,
+    parallaxScale: 1.85,
+    colorInner: "rgba(250, 224, 172, 0.052)",
+    colorOuter: "rgba(250, 224, 172, 0)",
+  },
+];
 
-  // 1. 两侧暗夜湖泊水面（沿 Z 轴交错延展，靠近轨道外侧留出湖岸与倒影空间）
-  const lakes: SceneryLake[] = [
-    {
-      side: -1,
-      innerWx: ROAD_HALF_WIDTH + 0.9,
-      outerWx: ROAD_HALF_WIDTH + 16.5,
-      zStart: 2,
-      zLength: 16,
-      shimmerPhase: 0.4,
-    },
-    {
-      side: -1,
-      innerWx: ROAD_HALF_WIDTH + 1.4,
-      outerWx: ROAD_HALF_WIDTH + 18.0,
-      zStart: 23,
-      zLength: 15,
-      shimmerPhase: 2.1,
-    },
-    {
-      side: 1,
-      innerWx: ROAD_HALF_WIDTH + 1.0,
-      outerWx: ROAD_HALF_WIDTH + 17.5,
-      zStart: 8,
-      zLength: 17,
-      shimmerPhase: 1.3,
-    },
-    {
-      side: 1,
-      innerWx: ROAD_HALF_WIDTH + 1.3,
-      outerWx: ROAD_HALF_WIDTH + 16.0,
-      zStart: 30,
-      zLength: 12,
-      shimmerPhase: 3.7,
-    },
-  ];
-
-  // 2. 成片深色松林剪影（错落分布于轨道左右两侧岸线与外缘山坡）
-  const pines: SceneryPine[] = [];
-  for (let i = 0; i < 64; i++) {
-    const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-    const band = rand();
-    // 一部分贴近岸线形成强烈飞驰速度感，一部分退到外侧湖岸与山脚构成层次
-    const distFromRoad =
-      band < 0.42
-        ? ROAD_HALF_WIDTH + 1.15 + rand() * 2.4
-        : ROAD_HALF_WIDTH + 4.4 + rand() * 11.5;
-    pines.push({
-      side,
-      wx: side * distFromRoad,
-      zOffset: rand() * SCENERY_LOOP_Z,
-      height: 1.35 + rand() * 2.35,
-      width: 0.72 + rand() * 0.95,
-      tiers: rand() > 0.35 ? 3 : 2,
-      shade: rand(),
-    });
-  }
-
-  // 3. 零星温暖微弱的远处灯火（湖畔木屋/远岸灯影，带水面微弱倒影）
-  const lights: SceneryLight[] = [];
-  for (let i = 0; i < 14; i++) {
-    const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-    const distFromRoad = ROAD_HALF_WIDTH + 3.2 + rand() * 9.5;
-    lights.push({
-      side,
-      wx: side * distFromRoad,
-      wy: 0.22 + rand() * 0.55,
-      zOffset: (i / 14) * SCENERY_LOOP_Z + rand() * 2.4,
-      radius: 1.6 + rand() * 1.4,
-      flickerPhase: rand() * Math.PI * 2,
-      hasReflection: rand() > 0.25,
-    });
-  }
-
-  // 4. 低空浮游流萤（沿湖岸与林缘轻柔飘荡）
-  const fireflies: SceneryFirefly[] = [];
-  for (let i = 0; i < 24; i++) {
-    const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-    const distFromRoad = ROAD_HALF_WIDTH + 0.7 + rand() * 7.2;
-    fireflies.push({
-      side,
-      wx: side * distFromRoad,
-      wy: 0.25 + rand() * 1.45,
-      zOffset: rand() * SCENERY_LOOP_Z,
-      swayAmpX: 0.25 + rand() * 0.45,
-      swayAmpY: 0.12 + rand() * 0.28,
-      swaySpeed: 0.7 + rand() * 1.2,
-      phase: rand() * Math.PI * 2,
-      size: 1.3 + rand() * 1.4,
-    });
-  }
-
-  return { pines, lakes, lights, fireflies };
-}
-
-const SKY_STARS: readonly SkyStar[] = generateSkyStars();
-const PASSING_SCENERY = generatePassingScenery();
+const AMBIENT_STARS: readonly AmbientStar[] = generateAmbientStars();
 
 function isValidRhythmKey(e: KeyboardEvent): boolean {
   const code = e.code;
@@ -394,175 +305,9 @@ function isValidRhythmKey(e: KeyboardEvent): boolean {
 }
 
 /**
- * 离屏预渲染：深邃星空底色 + 极淡斜向银河 + 地平线层叠远山剪影 + 夜色大地/远雾基底
- * 保证 60fps 零冗余渐变计算。
+ * 精致四向柔和十字星芒（用于高光内核与重拍呼吸星点）
  */
-function buildNightStageBackdrop(
-  width: number,
-  height: number
-): HTMLCanvasElement {
-  const off = document.createElement("canvas");
-  off.width = Math.max(1, Math.round(width));
-  off.height = Math.max(1, Math.round(height));
-  const ctx = off.getContext("2d");
-  if (!ctx) return off;
-
-  const horizonY = height * HORIZON_Y_RATIO;
-
-  // 1. 深邃夜空至夜色大地纵深渐变
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
-  skyGrad.addColorStop(0, "#040712");
-  skyGrad.addColorStop(0.14, "#070E22");
-  skyGrad.addColorStop(HORIZON_Y_RATIO - 0.015, "#111E3A");
-  skyGrad.addColorStop(HORIZON_Y_RATIO + 0.012, "#0B152C");
-  skyGrad.addColorStop(0.46, "#070E1E");
-  skyGrad.addColorStop(1, "#040710");
-  ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // 2. 极淡斜向银河（仅在天空上半域柔和晕染，低饱和克制）
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, width, horizonY + 18);
-  ctx.clip();
-
-  ctx.translate(width * 0.56, horizonY * 0.42);
-  ctx.rotate(-0.26);
-  const milkyGrad = ctx.createRadialGradient(
-    -width * 0.06,
-    0,
-    8,
-    -width * 0.06,
-    0,
-    width * 0.52
-  );
-  milkyGrad.addColorStop(0, "rgba(62, 92, 152, 0.16)");
-  milkyGrad.addColorStop(0.42, "rgba(38, 60, 114, 0.08)");
-  milkyGrad.addColorStop(1, "rgba(7, 13, 30, 0)");
-  ctx.scale(1.5, 0.28);
-  ctx.fillStyle = milkyGrad;
-  ctx.fillRect(-width, -height, width * 2, height * 2);
-  ctx.restore();
-
-  // 第二层极淡暖尘星雾点缀
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, width, horizonY + 12);
-  ctx.clip();
-  ctx.translate(width * 0.68, horizonY * 0.34);
-  ctx.rotate(-0.2);
-  const warmDust = ctx.createRadialGradient(0, 0, 4, 0, 0, width * 0.28);
-  warmDust.addColorStop(0, "rgba(156, 128, 94, 0.055)");
-  warmDust.addColorStop(0.55, "rgba(52, 74, 120, 0.03)");
-  warmDust.addColorStop(1, "rgba(5, 8, 20, 0)");
-  ctx.scale(1.3, 0.26);
-  ctx.fillStyle = warmDust;
-  ctx.fillRect(-width, -height, width * 2, height * 2);
-  ctx.restore();
-
-  // 3. 地平线上静谧的远景层叠山峦剪影（两层远近山脊，中央消失点处自然留出峡谷通道）
-  const drawMountainLayer = (
-    baseY: number,
-    maxPeak: number,
-    valleyDip: number,
-    freqA: number,
-    freqB: number,
-    phase: number,
-    fillStyle: string
-  ) => {
-    ctx.beginPath();
-    ctx.moveTo(0, baseY + 24);
-    const steps = 96;
-    for (let i = 0; i <= steps; i++) {
-      const u = i / steps;
-      const x = u * width;
-      // 中央消失点附近山势略低，形成向远方延伸的河谷纵深感
-      const centerDist = Math.abs(u - 0.5) * 2; // 0 at center, 1 at edges
-      const valleyMask = valleyDip + (1 - valleyDip) * Math.pow(centerDist, 1.35);
-      const wave =
-        0.52 * Math.sin(u * Math.PI * freqA + phase) +
-        0.31 * Math.sin(u * Math.PI * freqB + phase * 1.7) +
-        0.17 * Math.cos(u * Math.PI * (freqA + freqB) * 0.8 + phase * 0.5);
-      const ridgeH = Math.max(0.08, (wave + 1) * 0.5) * maxPeak * valleyMask;
-      ctx.lineTo(x, baseY - ridgeH);
-    }
-    ctx.lineTo(width, baseY + 24);
-    ctx.closePath();
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
-  };
-
-  // 远山剪影（偏蓝灰雾色）
-  drawMountainLayer(
-    horizonY + 2,
-    height * 0.095,
-    0.28,
-    3.4,
-    7.6,
-    0.9,
-    "rgba(14, 24, 50, 0.82)"
-  );
-  // 近一层山峦剪影（更深邃静谧）
-  drawMountainLayer(
-    horizonY + 4,
-    height * 0.062,
-    0.2,
-    4.6,
-    10.4,
-    2.4,
-    "rgba(8, 15, 33, 0.94)"
-  );
-
-  // 4. 地平线消失点附近的柔和远景夜雾光晕（营造大气透视纵深感）
-  const horizonMist = ctx.createLinearGradient(
-    0,
-    horizonY - height * 0.07,
-    0,
-    horizonY + height * 0.12
-  );
-  horizonMist.addColorStop(0, "rgba(16, 28, 56, 0)");
-  horizonMist.addColorStop(0.46, "rgba(24, 42, 78, 0.34)");
-  horizonMist.addColorStop(0.62, "rgba(16, 29, 58, 0.24)");
-  horizonMist.addColorStop(1, "rgba(6, 11, 24, 0)");
-  ctx.fillStyle = horizonMist;
-  ctx.fillRect(0, horizonY - height * 0.07, width, height * 0.19);
-
-  // 消失点中心极轻月华微光
-  const vpGlow = ctx.createRadialGradient(
-    width * 0.5,
-    horizonY,
-    2,
-    width * 0.5,
-    horizonY,
-    width * 0.32
-  );
-  vpGlow.addColorStop(0, "rgba(92, 132, 198, 0.14)");
-  vpGlow.addColorStop(0.5, "rgba(38, 62, 108, 0.06)");
-  vpGlow.addColorStop(1, "rgba(8, 14, 30, 0)");
-  ctx.fillStyle = vpGlow;
-  ctx.fillRect(0, horizonY - height * 0.14, width, height * 0.28);
-
-  // 四周极轻暗角
-  const vignette = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.55,
-    Math.min(width, height) * 0.28,
-    width * 0.5,
-    height * 0.52,
-    Math.max(width, height) * 0.78
-  );
-  vignette.addColorStop(0, "rgba(4, 7, 16, 0)");
-  vignette.addColorStop(1, "rgba(2, 4, 10, 0.45)");
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, width, height);
-
-  return off;
-}
-
-/**
- * 绘制精致的四向尖锐十字星芒（含可选 45° 斜副芒）
- */
-function drawCrossStarlight(
+function drawSoftStarlight(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -581,9 +326,9 @@ function drawCrossStarlight(
   const drawAxis = (len: number, width: number, axisAlpha: number) => {
     const grad = ctx.createLinearGradient(-len, 0, len, 0);
     grad.addColorStop(0, "rgba(255, 255, 255, 0)");
-    grad.addColorStop(0.34, colorEdge);
+    grad.addColorStop(0.35, colorEdge);
     grad.addColorStop(0.5, colorCore);
-    grad.addColorStop(0.66, colorEdge);
+    grad.addColorStop(0.65, colorEdge);
     grad.addColorStop(1, "rgba(255, 255, 255, 0)");
 
     ctx.globalAlpha = axisAlpha;
@@ -597,15 +342,81 @@ function drawCrossStarlight(
 
   drawAxis(rayLen, thickness, alpha);
   ctx.rotate(Math.PI / 2);
-  drawAxis(rayLen * 0.9, thickness, alpha);
+  drawAxis(rayLen * 0.92, thickness, alpha);
 
   if (withDiagonal) {
     ctx.rotate(Math.PI / 4);
-    drawAxis(rayLen * 0.56, thickness * 0.72, alpha * 0.68);
+    drawAxis(rayLen * 0.56, thickness * 0.72, alpha * 0.65);
     ctx.rotate(Math.PI / 2);
-    drawAxis(rayLen * 0.56, thickness * 0.72, alpha * 0.68);
+    drawAxis(rayLen * 0.56, thickness * 0.72, alpha * 0.65);
   }
 
+  ctx.restore();
+}
+
+/**
+ * 绘制探索光团的连续丝绸发光尾迹（Smooth Tapered Ribbon Trail）
+ */
+function drawSmoothTaperedRibbon(
+  ctx: CanvasRenderingContext2D,
+  points: readonly TrailPoint[],
+  headHalfWidth: number,
+  fillStyle: CanvasGradient | string,
+  globalAlpha: number
+) {
+  const n = points.length;
+  if (n < 3 || globalAlpha <= 0.01) return;
+
+  const leftX: number[] = new Array(n);
+  const leftY: number[] = new Array(n);
+  const rightX: number[] = new Array(n);
+  const rightY: number[] = new Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(n - 1, i + 1)];
+    let tx = next.x - prev.x;
+    let ty = next.y - prev.y;
+    const len = Math.hypot(tx, ty);
+    if (len > 0.001) {
+      tx /= len;
+      ty /= len;
+    } else {
+      tx = 1;
+      ty = 0;
+    }
+
+    const nx = -ty;
+    const ny = tx;
+
+    // i = 0 为最尾端（宽度收为 0），i = n - 1 为光团头部（最饱满）
+    const u = i / (n - 1);
+    const taper = Math.pow(u, 1.65);
+    const halfW = headHalfWidth * taper;
+
+    leftX[i] = points[i].x + nx * halfW;
+    leftY[i] = points[i].y + ny * halfW;
+    rightX[i] = points[i].x - nx * halfW;
+    rightY[i] = points[i].y - ny * halfW;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = globalAlpha;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+
+  for (let i = 1; i < n; i++) {
+    ctx.lineTo(leftX[i], leftY[i]);
+  }
+  // 头部圆润收口
+  const head = points[n - 1];
+  ctx.lineTo(head.x, head.y);
+  for (let i = n - 1; i >= 1; i--) {
+    ctx.lineTo(rightX[i], rightY[i]);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
   ctx.restore();
 }
 
@@ -617,6 +428,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   const [status, setStatus] = useState<StageStatus>("idle");
   const [heartbeatEnabled, setHeartbeatEnabled] = useState<boolean>(true);
   const [playedCount, setPlayedCount] = useState<number>(0);
+  const [bgImageFailed, setBgImageFailed] = useState<boolean>(false);
 
   // 顶部极简无框自由简谱 / AI 定制琴谱输入
   const [scoreInput, setScoreInput] = useState<string>("");
@@ -629,7 +441,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isImeComposingRef = useRef<boolean>(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const backdropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backdropTransformRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<{ width: number; height: number; dpr: number }>({
     width: 1280,
     height: 760,
@@ -644,7 +456,10 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     allSongs.find((item) => item.id === selectedSongId) ?? PIANO_SONGS[0];
   const totalNotes = song.notes.length;
 
-  // 预计算每个音符的时间轴与 8 轨左右映射（按音高左低右高）
+  /**
+   * 预计算每个音符在夜谷星海中的无轨道三维散落坐标（严格位于屏幕中上部 16%~68%）
+   * 水平按乐句蜿蜒穿梭，垂直随音高自然起伏，呈现舒展优雅的星河航迹。
+   */
   const schedule = useMemo(() => {
     const beatMs = 60000 / Math.max(40, song.bpm);
     const midis = song.notes.map((n) => n.midi);
@@ -657,30 +472,71 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     const notes: ScheduledNote[] = [];
     let accBeats = 0;
 
+    // 用确定性旋律曲线生成优雅的横向蜿蜒路径，保证相邻星点舒展不重叠
+    let prevNx = 0.24;
+    let direction = 1;
+
     for (let i = 0; i < song.notes.length; i++) {
       const n = song.notes[i];
       const labels = getNoteDisplayLabels(n);
       const pitchNorm = Math.min(1, Math.max(0, (n.midi - minMidi) / span));
-      const lane = Math.min(
-        LANE_COUNT - 1,
-        Math.max(0, Math.round(pitchNorm * (LANE_COUNT - 1)))
+
+      // 垂直落于 0.20..0.62（安全位于 16%~68% 开阔夜空内，高音靠上、低音靠下）
+      const organicWaveY = Math.sin(i * 0.78 + pitchNorm * 2.4) * 0.032;
+      const ny = Math.min(
+        0.64,
+        Math.max(0.18, 0.59 - pitchNorm * 0.37 + organicWaveY)
       );
-      const wx = laneToWorldX(lane);
-      const normalizedX = 0.16 + (lane / (LANE_COUNT - 1)) * 0.68;
+
+      // 水平按旋律与节拍间距在 0.16..0.84 之间优雅往复蜿蜒
+      let nx: number;
+      if (i === 0) {
+        nx = 0.24 + pitchNorm * 0.12;
+      } else {
+        const beatStep = Math.min(2.2, Math.max(0.4, song.notes[i - 1].beats));
+        const pitchDelta = (n.midi - song.notes[i - 1].midi) / span;
+        const baseStep = 0.075 + beatStep * 0.042 + Math.abs(pitchDelta) * 0.06;
+        let candidate = prevNx + direction * baseStep;
+
+        if (candidate > 0.84) {
+          direction = -1;
+          candidate = 0.84 - (candidate - 0.84) * 0.55 - 0.03;
+        } else if (candidate < 0.16) {
+          direction = 1;
+          candidate = 0.16 + (0.16 - candidate) * 0.55 + 0.03;
+        }
+
+        // 确保与上一颗星点保持足够视觉间距
+        if (Math.abs(candidate - prevNx) < 0.065) {
+          candidate = Math.min(
+            0.84,
+            Math.max(0.16, prevNx + direction * 0.085)
+          );
+        }
+        nx = candidate;
+      }
+      prevNx = nx;
+
+      // 轻盈三维层次深度（重拍略偏近更明亮）
+      const hasHarmony = Boolean(n.harmony && n.harmony.length > 0);
+      const depth =
+        (hasHarmony ? 1.04 : 0.94) + Math.sin(i * 1.37) * 0.09;
 
       notes.push({
         index: i,
         beatTime: accBeats,
         timeMs: accBeats * beatMs,
         midi: n.midi,
-        lane,
-        wx,
+        nx,
+        ny,
+        depth,
         harmony: n.harmony,
-        hasHarmony: Boolean(n.harmony && n.harmony.length > 0),
+        hasHarmony,
         primaryLabel: labels.primary,
         secondaryLabel: labels.secondary,
-        normalizedX,
+        normalizedX: nx,
       });
+
       accBeats += Math.max(0.25, n.beats);
     }
 
@@ -691,7 +547,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     };
   }, [song]);
 
-  // 全部 60fps 渲染与时间轴状态放在 ref 中，避免 React 重渲染造成掉帧
+  // 全部 60fps 渲染与时间轴状态放在 ref 中，彻底避免 React 重渲染掉帧
   const statusRef = useRef<StageStatus>("idle");
   const scheduleRef = useRef(schedule);
   const heartbeatEnabledRef = useRef(heartbeatEnabled);
@@ -705,19 +561,21 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   const nextPendingIndexRef = useRef<number>(0);
   const triggeredCountRef = useRef<number>(0);
 
-  // 3D 飞行世界 Z 推进坐标与电影级特效容器
-  const worldZRef = useRef<number>(0);
+  // 探索光团位置、平滑视差与双阶段物理烟花特效容器
+  const wispPosRef = useRef<{ x: number; y: number; nx: number; ny: number }>({
+    x: 640,
+    y: 320,
+    nx: 0.5,
+    ny: 0.42,
+  });
+  const parallaxRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const wispTrailRef = useRef<TrailPoint[]>([]);
+  const coreFlashesRef = useRef<CoreFlash[]>([]);
+  const ambientFlashesRef = useRef<AmbientSceneFlash[]>([]);
+  const sparksRef = useRef<FireworkSpark[]>([]);
+  const fireworkCounterRef = useRef<number>(0);
+
   const lastFrameTsRef = useRef<number>(0);
-  const judgeBreathRef = useRef<number>(0); // 判定带与近景微光呼吸
-  const lastHitAnchorRef = useRef<LastHitAnchor | null>(null);
-
-  const flaresRef = useRef<StarburstFlare[]>([]);
-  const ringsRef = useRef<PerspectiveRing[]>([]);
-  const arcsRef = useRef<ChainedLightArc[]>([]);
-  const glyphsRef = useRef<FloatingGlyph[]>([]);
-  const laneFlashesRef = useRef<LaneFlash[]>([]);
-  const particlesRef = useRef<BurstParticle[]>([]);
-
   const countinNumberRef = useRef<number | null>(null);
   const countinPulseTsRef = useRef<number>(0);
   const rafIdRef = useRef<number | null>(null);
@@ -735,223 +593,253 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   }, [onNoteVisual]);
 
   /**
-   * 标准 3D 透视投影函数：将世界坐标 (wx, wy, wz) 投影到 2D 屏幕像素坐标
+   * 计算给定时刻探索光团在屏幕中的优雅蜿蜒位置
+   * 随真实 BPM 主动飞向并贴近下一颗目标星点，带有自然柔和的弧线起伏。
    */
-  const projectPoint = useCallback((wx: number, wy: number, wz: number) => {
-    const { width, height } = viewportRef.current;
-    const horizonY = height * HORIZON_Y_RATIO;
-    const judgeY = height * JUDGE_Y_RATIO;
-    const verticalSpan = judgeY - horizonY;
-    const roadHalfPxAtJudge = Math.min(width * 0.31, 410);
-    const pxPerWorldX = roadHalfPxAtJudge / ROAD_HALF_WIDTH;
+  const computeWispTargetPosition = useCallback(
+    (now: number, beat: number, activeStatus: StageStatus) => {
+      const { width, height } = viewportRef.current;
+      const { notes } = scheduleRef.current;
 
-    const safeZ = Math.max(0.25, wz);
-    const scale = Z_JUDGE / safeZ;
-    const sx = width * 0.5 + wx * pxPerWorldX * scale;
-    const sy = horizonY + verticalSpan * scale - wy * verticalSpan * 0.27 * scale;
+      if (notes.length === 0) {
+        return {
+          x: width * 0.5,
+          y: height * 0.42,
+          nx: 0.5,
+          ny: 0.42,
+        };
+      }
 
-    return { sx, sy, scale };
-  }, []);
+      // 待机或终曲状态：在夜谷星海中央做极轻缓的梦境∞字巡航呼吸
+      if (activeStatus === "idle" || activeStatus === "completed") {
+        const t = now * 0.00048;
+        const first = notes[0];
+        const centerNx =
+          activeStatus === "idle"
+            ? first.nx * 0.45 + 0.5 * 0.55
+            : 0.5;
+        const centerNy =
+          activeStatus === "idle"
+            ? first.ny * 0.45 + 0.42 * 0.55
+            : 0.4;
+        const nx = centerNx + Math.sin(t) * 0.14;
+        const ny = centerNy + Math.sin(t * 2) * 0.055;
+        return { x: nx * width, y: ny * height, nx, ny };
+      }
+
+      const first = notes[0];
+      const last = notes[notes.length - 1];
+
+      // 预备拍阶段（-4 -> 0）：从夜谷左下方优雅盘旋滑行并主动迎向第 1 颗星点
+      if (beat <= first.beatTime) {
+        const progress = Math.max(
+          0,
+          Math.min(1, (beat + COUNTIN_BEATS) / COUNTIN_BEATS)
+        );
+        // 平滑缓出，让光团在倒数结束时精准落到第 1 颗星点
+        const ease =
+          progress < 0.5
+            ? 2 * progress * progress
+            : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+
+        const startNx = Math.max(0.14, first.nx - 0.18);
+        const startNy = Math.min(0.64, first.ny + 0.16);
+        const arcLift = Math.sin(progress * Math.PI) * 0.085;
+        const spiralSway = Math.sin(progress * Math.PI * 2) * 0.045 * (1 - progress);
+
+        const nx = startNx + (first.nx - startNx) * ease + spiralSway;
+        const ny = startNy + (first.ny - startNy) * ease - arcLift;
+        return { x: nx * width, y: ny * height, nx, ny };
+      }
+
+      // 尾声滑出（最后一颗星点之后柔和向上远去）
+      if (beat >= last.beatTime) {
+        const over = Math.min(2.2, beat - last.beatTime);
+        const nx = Math.min(0.88, last.nx + over * 0.06);
+        const ny = Math.max(
+          0.16,
+          last.ny - over * 0.045 + Math.sin(over * 2.4) * 0.018
+        );
+        return { x: nx * width, y: ny * height, nx, ny };
+      }
+
+      // 乐曲行进中：二分或线性定位当前所在音符区间 [prev, next]
+      let nextIdx = nextPendingIndexRef.current;
+      if (nextIdx >= notes.length) nextIdx = notes.length - 1;
+      while (nextIdx > 0 && notes[nextIdx - 1].beatTime > beat) {
+        nextIdx -= 1;
+      }
+      while (nextIdx < notes.length - 1 && notes[nextIdx].beatTime < beat) {
+        nextIdx += 1;
+      }
+
+      const nextNote = notes[nextIdx];
+      const prevNote = notes[Math.max(0, nextIdx - 1)];
+      const segBeats = Math.max(0.001, nextNote.beatTime - prevNote.beatTime);
+      const u = Math.max(0, Math.min(1, (beat - prevNote.beatTime) / segBeats));
+
+      // 平滑 S 曲线 + 优雅弧线拱起（交替上下轻微蜿蜒，避免生硬折线）
+      const smoothU = u * u * (3 - 2 * u);
+      const dx = nextNote.nx - prevNote.nx;
+      const dy = nextNote.ny - prevNote.ny;
+      const dist = Math.hypot(dx, dy);
+
+      // 垂直于连线的优雅弯曲弧度
+      const bendDir = prevNote.index % 2 === 0 ? -1 : 1;
+      const perpX = dist > 0.001 ? (-dy / dist) * bendDir : 0;
+      const perpY = dist > 0.001 ? (dx / dist) * bendDir : -1;
+      const arcStrength = Math.min(0.075, 0.024 + dist * 0.22);
+      const arcFactor = Math.sin(u * Math.PI);
+
+      const nx =
+        prevNote.nx + dx * smoothU + perpX * arcStrength * arcFactor;
+      const ny =
+        prevNote.ny + dy * smoothU + perpY * arcStrength * arcFactor;
+
+      const clampedNx = Math.min(0.9, Math.max(0.1, nx));
+      const clampedNy = Math.min(0.7, Math.max(0.14, ny));
+
+      return {
+        x: clampedNx * width,
+        y: clampedNy * height,
+        nx: clampedNx,
+        ny: clampedNy,
+      };
+    },
+    []
+  );
 
   /**
-   * 命中音符时触发电影级 3D 爆发：
-   * 耀眼十字星芒 + 与上一颗命中音符的流光弧线（Chained Light Arc）+ 向上飘散发光音符（♪ / ♫）
-   * + 局部轨道段暖金/星蓝瞬时点亮 + 透视双层光环 + 总量 ≤ 180 的阻尼星尘粒子
+   * 命中音符触发电影级双阶段物理烟花 + 底层夜色峡谷瞬时环境反光
    */
-  const spawnHitExplosion = useCallback(
+  const spawnCinematicFirework = useCallback(
     (
-      lane: number,
-      wx: number,
-      beatTime: number,
+      nx: number,
+      ny: number,
       hasHarmony: boolean,
       kind: "hit" | "auto" | "tap"
     ) => {
       const now = performance.now();
-      const wz = Math.max(
-        Z_JUDGE * 0.9,
-        Math.min(
-          Z_MAX - 2,
-          Z_JUDGE + (beatTime - currentBeatRef.current) * Z_UNITS_PER_BEAT
-        )
-      );
-      const { sx, sy } = projectPoint(wx, 0.08, wz);
+      const { width, height } = viewportRef.current;
+      const x = nx * width;
+      const y = ny * height;
 
-      // 1. 耀眼十字星芒
-      flaresRef.current.push({
-        lane,
-        wx,
-        beatTime,
+      // 在香槟金 / 银蓝 / 暖珊瑚三套高级色系间自然流转
+      const theme: FireworkThemeKey = hasHarmony
+        ? fireworkCounterRef.current % 3 === 2
+          ? "warmCoral"
+          : "champagne"
+        : THEME_ROTATION[fireworkCounterRef.current % THEME_ROTATION.length];
+      fireworkCounterRef.current += 1;
+
+      // 阶段①：高光内核瞬间闪耀
+      coreFlashesRef.current.push({
+        x,
+        y,
         bornAt: now,
         durationMs:
           kind === "hit"
             ? hasHarmony
-              ? 640
-              : 520
+              ? 460
+              : 380
             : kind === "auto"
-              ? 360
-              : 240,
+              ? 300
+              : 220,
+        theme,
         hasHarmony,
         kind,
       });
-      if (flaresRef.current.length > MAX_ACTIVE_FLARES) {
-        flaresRef.current.splice(
+      if (coreFlashesRef.current.length > MAX_CORE_FLASHES) {
+        coreFlashesRef.current.splice(
           0,
-          flaresRef.current.length - MAX_ACTIVE_FLARES
+          coreFlashesRef.current.length - MAX_CORE_FLASHES
         );
       }
 
-      if (kind === "hit") {
-        // 2. 与上一颗命中音符之间拉出的流光弧线（Chained Light Arc）
-        const prev = lastHitAnchorRef.current;
-        if (prev && now - prev.timeMs <= CHAIN_ARC_MAX_GAP_MS) {
-          const dx = sx - prev.x;
-          const dy = sy - prev.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 14) {
-            const lift = Math.min(135, 36 + dist * 0.34);
-            arcsRef.current.push({
-              fromX: prev.x,
-              fromY: prev.y,
-              toX: sx,
-              toY: sy,
-              ctrlX: (prev.x + sx) * 0.5 + (Math.random() - 0.5) * 18,
-              ctrlY: Math.min(prev.y, sy) - lift,
-              bornAt: now,
-              durationMs: hasHarmony ? 760 : 620,
-              hasHarmony,
-            });
-            if (arcsRef.current.length > MAX_ACTIVE_ARCS) {
-              arcsRef.current.splice(0, arcsRef.current.length - MAX_ACTIVE_ARCS);
-            }
-          }
-        }
-        lastHitAnchorRef.current = { x: sx, y: sy, timeMs: now };
-
-        // 3. 向上轻盈飘散的发光音符（♪ / ♫）
-        const glyphCount = hasHarmony ? 2 : 1;
-        for (let g = 0; g < glyphCount; g++) {
-          glyphsRef.current.push({
-            x: sx + (g === 0 ? 0 : (Math.random() > 0.5 ? 1 : -1) * 16),
-            y: sy - 10 - g * 8,
-            glyph: hasHarmony && g === 0 ? "♫" : "♪",
-            vy: -(48 + Math.random() * 34),
-            swayAmp: 8 + Math.random() * 10,
-            swayFreq: 2.2 + Math.random() * 1.4,
-            phase: Math.random() * Math.PI * 2,
+      if (kind !== "hit") {
+        // 漏拍柔和代奏或窗口外轻触：仅保留克制的柔光涟漪与极少微尘，绝不抢主烟花风头
+        if (kind === "auto") {
+          ambientFlashesRef.current.push({
+            nx,
+            ny,
             bornAt: now,
-            lifeMs: 920 + Math.random() * 320,
-            size: hasHarmony ? 21 - g * 3 : 17,
-            color: hasHarmony || g === 0 ? "gold" : "blue",
+            durationMs: 360,
+            intensity: 0.35,
+            theme: "silverBlue",
           });
         }
-        if (glyphsRef.current.length > MAX_ACTIVE_GLYPHS) {
-          glyphsRef.current.splice(
-            0,
-            glyphsRef.current.length - MAX_ACTIVE_GLYPHS
-          );
-        }
+        return;
+      }
 
-        // 4. 周围轨道段瞬时被暖金/星蓝辉光点亮
-        laneFlashesRef.current.push({
-          lane,
-          bornAt: now,
-          durationMs: hasHarmony ? 640 : 490,
-          hasHarmony,
-        });
-        if (laneFlashesRef.current.length > MAX_LANE_FLASHES) {
-          laneFlashesRef.current.splice(
-            0,
-            laneFlashesRef.current.length - MAX_LANE_FLASHES
-          );
-        }
-
-        // 5. 贴合透视地面的双层光环扩散
-        ringsRef.current.push(
-          {
-            wx,
-            beatTime,
-            bornAt: now,
-            durationMs: hasHarmony ? 560 : 460,
-            maxWorldRadius: hasHarmony ? 1.7 : 1.25,
-            delayMs: 0,
-            color: "gold",
-          },
-          {
-            wx,
-            beatTime,
-            bornAt: now,
-            durationMs: hasHarmony ? 740 : 600,
-            maxWorldRadius: hasHarmony ? 2.45 : 1.85,
-            delayMs: 65,
-            color: "blue",
-          }
+      // 阶段①b：给底层夜色峡谷与山谷云雾叠加一层柔和的瞬时环境照亮反光（Ambient Scene Flash）
+      ambientFlashesRef.current.push({
+        nx,
+        ny,
+        bornAt: now,
+        durationMs: hasHarmony ? 680 : 540,
+        intensity: hasHarmony ? 1.0 : 0.72,
+        theme,
+      });
+      if (ambientFlashesRef.current.length > MAX_AMBIENT_FLASHES) {
+        ambientFlashesRef.current.splice(
+          0,
+          ambientFlashesRef.current.length - MAX_AMBIENT_FLASHES
         );
-        if (ringsRef.current.length > MAX_ACTIVE_RINGS) {
-          ringsRef.current.splice(0, ringsRef.current.length - MAX_ACTIVE_RINGS);
-        }
+      }
 
-        // 6. 阻尼星尘粒子爆发（严格限制总粒子上限 ≤ 180 保持 60fps）
-        const count = hasHarmony ? 28 : 20;
-        const list = particlesRef.current;
-        if (list.length + count > MAX_ACTIVE_PARTICLES) {
-          const excess = list.length + count - MAX_ACTIVE_PARTICLES;
-          list.splice(0, Math.min(excess, list.length));
-        }
+      // 阶段②：40~56 根物理拖尾烟花束（带空气阻尼减速、轻微重力下垂、连续弯曲细长流光尾迹与末段微闪）
+      const sparkCount = hasHarmony
+        ? 48 + Math.floor(Math.random() * 9) // 48~56 根
+        : 40 + Math.floor(Math.random() * 7); // 40~46 根
 
-        for (let i = 0; i < count; i++) {
-          // 偏向上方扇形与四周散开，呼应透视飞行迎面绽放感
-          const angle =
-            -Math.PI * 0.5 + (Math.random() - 0.5) * Math.PI * 1.65;
-          const speed =
-            (hasHarmony ? 130 : 105) +
-            Math.random() * (hasHarmony ? 220 : 175);
-          const palette =
-            PARTICLE_PALETTE[
-              Math.floor(Math.random() * PARTICLE_PALETTE.length)
-            ];
-          list.push({
-            x: sx,
-            y: sy,
-            prevX: sx,
-            prevY: sy,
-            vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed - 24,
-            drag: 0.905 + Math.random() * 0.045,
-            size: (hasHarmony ? 1.5 : 1.2) + Math.random() * 1.8,
-            bornAt: now,
-            lifeMs: 460 + Math.random() * 420,
-            color: palette.core,
-            glowColor: palette.glow,
-          });
-        }
+      const list = sparksRef.current;
+      if (list.length + sparkCount > MAX_ACTIVE_SPARKS) {
+        const excess = list.length + sparkCount - MAX_ACTIVE_SPARKS;
+        list.splice(0, Math.min(excess, list.length));
+      }
 
-        judgeBreathRef.current = Math.min(
-          1,
-          judgeBreathRef.current + (hasHarmony ? 0.72 : 0.45)
-        );
-      } else if (kind === "auto") {
-        ringsRef.current.push({
-          wx,
-          beatTime,
+      const themeSpec = FIREWORK_THEMES[theme];
+      const palette = themeSpec.sparkPalette;
+      const baseRadiusSpeed = hasHarmony ? 250 : 205;
+
+      for (let i = 0; i < sparkCount; i++) {
+        // 均匀分布叠加轻微随机扰动，形成饱满立体的球形礼花束
+        const baseAngle = (i / sparkCount) * Math.PI * 2;
+        const angle = baseAngle + (Math.random() - 0.5) * 0.24;
+        // 3D 球面投影速度分布（内层略慢、外层修长舒展）
+        const shellFactor = 0.42 + 0.66 * Math.sqrt(Math.random());
+        const speed = baseRadiusSpeed * shellFactor;
+
+        const chosen = palette[Math.floor(Math.random() * palette.length)];
+        const trailX = new Float32Array(SPARK_HISTORY_SIZE);
+        const trailY = new Float32Array(SPARK_HISTORY_SIZE);
+        trailX[0] = x;
+        trailY[0] = y;
+
+        list.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 18, // 极轻向上初抛感，随后由重力优雅下垂
+          drag: 0.932 + Math.random() * 0.026, // 空气阻尼减速
+          gravity: 118 + Math.random() * 52, // 轻微重力下垂形成弯曲弧线
           bornAt: now,
-          durationMs: 400,
-          maxWorldRadius: 0.85,
-          delayMs: 0,
-          color: "soft",
-        });
-      } else {
-        ringsRef.current.push({
-          wx,
-          beatTime,
-          bornAt: now,
-          durationMs: 300,
-          maxWorldRadius: 0.7,
-          delayMs: 0,
-          color: "soft",
+          lifeMs: (hasHarmony ? 1050 : 880) + Math.random() * 440,
+          size: (hasHarmony ? 1.55 : 1.3) + Math.random() * 1.1,
+          headColor: chosen.head,
+          trailRgb: chosen.trailRgb,
+          glitterRgb: chosen.glitterRgb,
+          hasGlitter: Math.random() < 0.58, // 末段二次微闪（Crackling Glitter）
+          glitterPhase: Math.random() * Math.PI * 2,
+          glitterFreq: 18 + Math.random() * 14,
+          trailX,
+          trailY,
+          trailLen: 1,
+          trailHead: 0,
         });
       }
     },
-    [projectPoint]
+    []
   );
 
   /**
@@ -972,13 +860,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
       );
       onNoteVisualRef.current?.(soundResult);
 
-      spawnHitExplosion(
-        note.lane,
-        note.wx,
-        note.beatTime,
-        note.hasHarmony,
-        kind
-      );
+      spawnCinematicFirework(note.nx, note.ny, note.hasHarmony, kind);
 
       while (
         nextPendingIndexRef.current < noteStatesRef.current.length &&
@@ -987,13 +869,13 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         nextPendingIndexRef.current += 1;
       }
     },
-    [spawnHitExplosion]
+    [spawnCinematicFirework]
   );
 
   /**
-   * 单帧全屏 100vw×100vh 高清 Retina 3D 纵深星轨与夜色山湖渲染
+   * 单帧全屏 100vw×100vh 透明光学 Retina Canvas 渲染（全片 60fps）
    */
-  const render3DStageFrame = useCallback(
+  const renderValleyNightFrame = useCallback(
     (now: number, dtSec: number) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -1004,918 +886,639 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
       if (width <= 0 || height <= 0) return;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
 
-      const horizonY = height * HORIZON_Y_RATIO;
-      const judgeY = height * JUDGE_Y_RATIO;
       const activeStatus = statusRef.current;
-      const isFlowing =
-        activeStatus === "countin" ||
-        activeStatus === "playing" ||
-        activeStatus === "demo";
+      const beat = currentBeatRef.current;
 
-      // 1. 离屏预渲染深空、斜向银河、远山剪影与地平线夜雾基底
-      const backdrop = backdropCanvasRef.current;
-      if (backdrop) {
-        ctx.drawImage(backdrop, 0, 0, width, height);
-      } else {
-        ctx.fillStyle = "#040712";
-        ctx.fillRect(0, 0, width, height);
+      // 1. 更新探索光团（Wisp）坐标与丝绸尾迹
+      const targetWisp = computeWispTargetPosition(now, beat, activeStatus);
+      const wisp = wispPosRef.current;
+      // 极快且丝滑的跟随，保证既严丝合缝跟拍又不失有机流动感
+      const followRate = 1 - Math.pow(0.00008, dtSec);
+      wisp.x += (targetWisp.x - wisp.x) * followRate;
+      wisp.y += (targetWisp.y - wisp.y) * followRate;
+      wisp.nx = width > 0 ? wisp.x / width : 0.5;
+      wisp.ny = height > 0 ? wisp.y / height : 0.42;
+
+      // 仅在移动超过极小阈值或时间推进时采样尾迹点，避免暂停时丝带缩成一点消失
+      const trail = wispTrailRef.current;
+      if (activeStatus !== "paused") {
+        const lastPt = trail[trail.length - 1];
+        if (
+          !lastPt ||
+          Math.hypot(wisp.x - lastPt.x, wisp.y - lastPt.y) >= 1.5 ||
+          now - lastPt.ts >= 22
+        ) {
+          trail.push({ x: wisp.x, y: wisp.y, ts: now });
+          if (trail.length > WISP_TRAIL_MAX_POINTS) {
+            trail.splice(0, trail.length - WISP_TRAIL_MAX_POINTS);
+          }
+        }
       }
 
-      // 2. 深邃星空微闪烁（仅在地平线以上夜空区域）
+      // 2. 更新底层写实峡谷底图的 Ken Burns 呼吸缩放（1.03~1.10）+ 随探索光团联动的视差位移（±14px）
+      const targetParallaxX = -(wisp.nx - 0.5) * 2 * PARALLAX_MAX_PX;
+      const targetParallaxY = -(wisp.ny - 0.45) * 2 * PARALLAX_MAX_PX;
+      const pSmooth = 1 - Math.pow(0.04, dtSec);
+      parallaxRef.current.x +=
+        (targetParallaxX - parallaxRef.current.x) * pSmooth;
+      parallaxRef.current.y +=
+        (targetParallaxY - parallaxRef.current.y) * pSmooth;
+
+      const kenBurnsScale = 1.065 + 0.035 * Math.sin(now * 0.00022);
+      const bgEl = backdropTransformRef.current;
+      if (bgEl) {
+        bgEl.style.transform = `translate3d(${parallaxRef.current.x.toFixed(2)}px, ${parallaxRef.current.y.toFixed(2)}px, 0) scale(${kenBurnsScale.toFixed(4)})`;
+      }
+
+      // 以下全篇采用光学叠加混合模式（additive blending `lighter`）
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      for (let i = 0; i < SKY_STARS.length; i++) {
-        const star = SKY_STARS[i];
-        const px = star.x * width;
-        const py = star.y * height;
-        const twinkle =
-          0.72 +
-          0.28 * Math.sin(now * 0.001 * star.twinkleSpeed + star.twinklePhase);
-        // 靠近地平线雾带处星光柔和渐隐
-        const horizonFade = Math.max(
+
+      // 3. 烟花瞬时环境照亮反光层（Ambient Scene Flash：照亮夜空与底层峡谷云雾）
+      const ambientFlashes = ambientFlashesRef.current;
+      for (let i = ambientFlashes.length - 1; i >= 0; i--) {
+        const af = ambientFlashes[i];
+        const elapsed = now - af.bornAt;
+        if (elapsed >= af.durationMs) {
+          ambientFlashes.splice(i, 1);
+          continue;
+        }
+        const t = elapsed / af.durationMs;
+        // 快速亮起（前 10%）后柔和衰减
+        const rise = Math.min(1, t / 0.1);
+        const decay = Math.pow(1 - t, 1.85);
+        const alpha = rise * decay * af.intensity;
+        const themeSpec = FIREWORK_THEMES[af.theme];
+        const fx = af.nx * width;
+        const fy = af.ny * height;
+
+        // 3a. 命中点周围的宽广夜空晕染
+        const skyR = Math.max(width, height) * 0.36;
+        const skyGlow = ctx.createRadialGradient(fx, fy, 0, fx, fy, skyR);
+        skyGlow.addColorStop(
           0,
-          Math.min(1, (horizonY + 8 - py) / (height * 0.08))
+          `rgba(${themeSpec.ambientSkyRgb}, ${0.22 * alpha})`
         );
-        const alpha = star.baseAlpha * twinkle * horizonFade;
+        skyGlow.addColorStop(
+          0.45,
+          `rgba(${themeSpec.ambientSkyRgb}, ${0.075 * alpha})`
+        );
+        skyGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = skyGlow;
+        ctx.fillRect(0, 0, width, height);
+
+        // 3b. 底层峡谷山脊与山谷云雾带的柔和环境反射光（位于画面中下部 62%~100%）
+        const valleyY = height * 0.86;
+        const valleyRx = width * 0.52;
+        const valleyRy = height * 0.34;
+        ctx.save();
+        ctx.translate(fx * 0.65 + width * 0.175, valleyY);
+        ctx.scale(1, valleyRy / valleyRx);
+        const valleyGlow = ctx.createRadialGradient(
+          0,
+          0,
+          0,
+          0,
+          0,
+          valleyRx
+        );
+        valleyGlow.addColorStop(
+          0,
+          `rgba(${themeSpec.ambientValleyRgb}, ${0.24 * alpha})`
+        );
+        valleyGlow.addColorStop(
+          0.52,
+          `rgba(${themeSpec.ambientValleyRgb}, ${0.095 * alpha})`
+        );
+        valleyGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = valleyGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, valleyRx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 4. 极淡深空环境微星（点缀峡谷上空，带极轻视差）
+      for (let i = 0; i < AMBIENT_STARS.length; i++) {
+        const st = AMBIENT_STARS[i];
+        const px = st.nx * width + parallaxRef.current.x * 0.35;
+        const py = st.ny * height + parallaxRef.current.y * 0.35;
+        const twinkle =
+          0.65 +
+          0.35 * Math.sin(now * 0.001 * st.twinkleSpeed + st.twinklePhase);
+        const alpha = st.baseAlpha * twinkle;
         if (alpha <= 0.01) continue;
 
         ctx.beginPath();
-        ctx.arc(px, py, star.radius, 0, Math.PI * 2);
+        ctx.arc(px, py, st.radius, 0, Math.PI * 2);
         ctx.fillStyle =
-          star.tint === "cool"
-            ? `rgba(170, 204, 255, ${alpha})`
-            : star.tint === "warm"
-              ? `rgba(250, 224, 178, ${alpha})`
-              : `rgba(236, 242, 255, ${alpha})`;
+          st.tint === "warm"
+            ? `rgba(252, 228, 184, ${alpha})`
+            : st.tint === "cool"
+              ? `rgba(176, 210, 255, ${alpha})`
+              : `rgba(238, 244, 255, ${alpha})`;
         ctx.fill();
       }
-      ctx.restore();
 
-      const worldZ = worldZRef.current;
-      const beat = currentBeatRef.current;
-
-      // 3. 音轨大道左右两侧向后掠过的夜色风景
-      // 3a. 暗夜湖泊与水面星光倒影
-      for (let i = 0; i < PASSING_SCENERY.lakes.length; i++) {
-        const lake = PASSING_SCENERY.lakes[i];
-        let zFront =
-          ((lake.zStart - worldZ) % SCENERY_LOOP_Z + SCENERY_LOOP_Z) %
-            SCENERY_LOOP_Z +
-          Z_NEAR_CLIP;
-        let zBack = zFront + lake.zLength;
-        if (zBack > Z_MAX) zBack = Z_MAX;
-        if (zFront >= Z_MAX - 0.5 || zBack <= Z_NEAR_CLIP + 0.5) continue;
-
-        const zMid = (zFront + zBack) * 0.5;
-        const fog = getDepthFogAlpha(zMid);
-        if (fog <= 0.01) continue;
-
-        const wxIn = lake.side * lake.innerWx;
-        const wxOut = lake.side * lake.outerWx;
-
-        const pFI = projectPoint(wxIn, 0, zFront);
-        const pFO = projectPoint(wxOut, 0, zFront);
-        const pBI = projectPoint(wxIn, 0, zBack);
-        const pBO = projectPoint(wxOut, 0, zBack);
-
-        // 暗夜湖面本体（略带深蓝月光微反射）
-        const lakeGrad = ctx.createLinearGradient(0, pBI.sy, 0, pFI.sy);
-        lakeGrad.addColorStop(0, `rgba(18, 34, 68, ${0.14 * fog})`);
-        lakeGrad.addColorStop(0.5, `rgba(12, 26, 56, ${0.42 * fog})`);
-        lakeGrad.addColorStop(1, `rgba(8, 17, 38, ${0.52 * fog})`);
-
-        ctx.beginPath();
-        ctx.moveTo(pFI.sx, pFI.sy);
-        ctx.lineTo(pFO.sx, pFO.sy);
-        ctx.lineTo(pBO.sx, pBO.sy);
-        ctx.lineTo(pBI.sx, pBI.sy);
-        ctx.closePath();
-        ctx.fillStyle = lakeGrad;
-        ctx.fill();
-
-        // 湖岸柔和微光水线
-        ctx.beginPath();
-        ctx.moveTo(pBI.sx, pBI.sy);
-        ctx.lineTo(pFI.sx, pFI.sy);
-        ctx.strokeStyle = `rgba(122, 168, 232, ${0.14 * fog})`;
-        ctx.lineWidth = Math.max(0.6, 1.3 * pFI.scale);
-        ctx.stroke();
-
-        // 水面星光与月光倒影细波纹
-        const rippleRows = 6;
-        for (let r = 0; r < rippleRows; r++) {
-          const frac = (r + 0.5) / rippleRows;
-          const rz = zFront + (zBack - zFront) * frac;
-          const rFog = getDepthFogAlpha(rz);
-          if (rFog <= 0.02) continue;
-
-          const shimmer =
-            0.55 +
-            0.45 * Math.sin(now * 0.0022 + lake.shimmerPhase + r * 1.4);
-          const rWxCenter =
-            lake.side *
-            (lake.innerWx +
-              (lake.outerWx - lake.innerWx) *
-                (0.22 + 0.55 * ((r * 37) % 10) / 10));
-          const rHalfSpan = 0.7 + ((r * 19) % 10) * 0.14;
-          const rpL = projectPoint(rWxCenter - rHalfSpan, 0, rz);
-          const rpR = projectPoint(rWxCenter + rHalfSpan, 0, rz);
-
-          ctx.beginPath();
-          ctx.moveTo(rpL.sx, rpL.sy);
-          ctx.lineTo(rpR.sx, rpR.sy);
-          ctx.strokeStyle = `rgba(168, 206, 255, ${0.18 * shimmer * rFog})`;
-          ctx.lineWidth = Math.max(0.5, 1.4 * rpL.scale);
-          ctx.stroke();
-        }
-      }
-
-      // 3b. 成片深色松林剪影（按 Z 从远到近绘制，随 Z 深度柔和融入远景夜雾）
-      const visiblePines: { pine: SceneryPine; wz: number; fog: number }[] = [];
-      for (let i = 0; i < PASSING_SCENERY.pines.length; i++) {
-        const pine = PASSING_SCENERY.pines[i];
-        const wz =
-          ((pine.zOffset - worldZ) % SCENERY_LOOP_Z + SCENERY_LOOP_Z) %
-            SCENERY_LOOP_Z +
-          Z_NEAR_CLIP;
-        const fog = getDepthFogAlpha(wz);
-        if (fog > 0.012) {
-          visiblePines.push({ pine, wz, fog });
-        }
-      }
-      visiblePines.sort((a, b) => b.wz - a.wz);
-
-      for (let i = 0; i < visiblePines.length; i++) {
-        const { pine, wz, fog } = visiblePines[i];
-        const base = projectPoint(pine.wx, 0, wz);
-        const top = projectPoint(pine.wx, pine.height, wz);
-        const halfBaseW =
-          (projectPoint(pine.wx + pine.width, 0, wz).sx - base.sx) * 0.9;
-        const treeH = base.sy - top.sy;
-        if (treeH < 2.2) continue;
-
-        // 远景大气透视着色：越远越偏夜雾蓝灰，越近越呈深邃墨青松影
-        const depthT = Math.min(1, Math.max(0, (wz - Z_JUDGE) / (Z_MAX - Z_JUDGE)));
-        const r = Math.round(7 + depthT * 10 + pine.shade * 3);
-        const g = Math.round(13 + depthT * 16 + pine.shade * 4);
-        const b = Math.round(28 + depthT * 26 + pine.shade * 5);
-
-        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${0.92 * fog})`;
-
-        // 层叠松树三角形轮廓（2~3 层）
-        const tiers = pine.tiers;
-        for (let t = 0; t < tiers; t++) {
-          const tierBottomRatio = t / tiers;
-          const tierTopRatio = (t + 1.32) / (tiers + 0.32);
-          const yBottom = base.sy - treeH * (tierBottomRatio * 0.72 + 0.08);
-          const yTop = base.sy - treeH * Math.min(1, tierTopRatio);
-          const wRatio = 1 - tierBottomRatio * 0.42;
-
-          ctx.beginPath();
-          ctx.moveTo(base.sx, yTop);
-          ctx.lineTo(base.sx - halfBaseW * wRatio, yBottom);
-          ctx.lineTo(base.sx + halfBaseW * wRatio, yBottom);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-
-      // 3c. 零星温暖微弱的远处灯火（带水面轻盈倒影）
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (let i = 0; i < PASSING_SCENERY.lights.length; i++) {
-        const lt = PASSING_SCENERY.lights[i];
-        const wz =
-          ((lt.zOffset - worldZ) % SCENERY_LOOP_Z + SCENERY_LOOP_Z) %
-            SCENERY_LOOP_Z +
-          Z_NEAR_CLIP;
-        const fog = getDepthFogAlpha(wz);
-        if (fog <= 0.015) continue;
-
-        const pt = projectPoint(lt.wx, lt.wy, wz);
-        const flicker =
-          0.76 + 0.24 * Math.sin(now * 0.0024 + lt.flickerPhase);
-        const alpha = 0.72 * flicker * fog;
-        const rad = Math.max(1.2, lt.radius * pt.scale * 2.2);
-
-        const glow = ctx.createRadialGradient(pt.sx, pt.sy, 0, pt.sx, pt.sy, rad * 4.2);
-        glow.addColorStop(0, `rgba(255, 232, 178, ${alpha})`);
-        glow.addColorStop(0.35, `rgba(244, 186, 108, ${alpha * 0.45})`);
-        glow.addColorStop(1, "rgba(10, 18, 38, 0)");
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(pt.sx, pt.sy, rad * 4.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        // 水面暖光微倒影
-        if (lt.hasReflection) {
-          const ground = projectPoint(lt.wx, 0, wz);
-          const refLen = Math.max(4, (ground.sy - pt.sy) * 1.7 + 10 * pt.scale);
-          const refGrad = ctx.createLinearGradient(
-            ground.sx,
-            ground.sy,
-            ground.sx,
-            ground.sy + refLen
-          );
-          refGrad.addColorStop(0, `rgba(248, 198, 122, ${alpha * 0.34})`);
-          refGrad.addColorStop(1, "rgba(248, 198, 122, 0)");
-          ctx.strokeStyle = refGrad;
-          ctx.lineWidth = Math.max(0.8, 1.8 * pt.scale);
-          ctx.beginPath();
-          ctx.moveTo(ground.sx, ground.sy + 1);
-          ctx.lineTo(ground.sx, ground.sy + refLen);
-          ctx.stroke();
-        }
-      }
-
-      // 3d. 低空浮游流萤
-      for (let i = 0; i < PASSING_SCENERY.fireflies.length; i++) {
-        const ff = PASSING_SCENERY.fireflies[i];
-        const wz =
-          ((ff.zOffset - worldZ * 0.88) % SCENERY_LOOP_Z + SCENERY_LOOP_Z) %
-            SCENERY_LOOP_Z +
-          Z_NEAR_CLIP;
-        const fog = getDepthFogAlpha(wz);
-        if (fog <= 0.015) continue;
-
-        const t = now * 0.001 * ff.swaySpeed + ff.phase;
-        const wx = ff.wx + Math.sin(t) * ff.swayAmpX;
-        const wy = ff.wy + Math.cos(t * 1.3) * ff.swayAmpY;
-        const pt = projectPoint(wx, wy, wz);
-        const pulse = 0.45 + 0.55 * Math.sin(t * 2.1 + ff.phase);
-        const alpha = 0.78 * pulse * fog;
-        const r = Math.max(0.9, ff.size * pt.scale * 1.6);
-
-        const ffGlow = ctx.createRadialGradient(pt.sx, pt.sy, 0, pt.sx, pt.sy, r * 4.5);
-        ffGlow.addColorStop(0, `rgba(255, 246, 196, ${alpha})`);
-        ffGlow.addColorStop(0.38, `rgba(232, 214, 124, ${alpha * 0.42})`);
-        ffGlow.addColorStop(1, "rgba(8, 14, 30, 0)");
-        ctx.fillStyle = ffGlow;
-        ctx.beginPath();
-        ctx.arc(pt.sx, pt.sy, r * 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 4. 3D 纵深音乐光轨大道（8 条平行微光纵深轨道 + 重拍横向节拍线 + 局部轨道点亮）
-      const roadFarL = projectPoint(-ROAD_HALF_WIDTH, 0, Z_MAX);
-      const roadFarR = projectPoint(ROAD_HALF_WIDTH, 0, Z_MAX);
-      const roadNearL = projectPoint(-ROAD_HALF_WIDTH, 0, Z_NEAR_CLIP);
-      const roadNearR = projectPoint(ROAD_HALF_WIDTH, 0, Z_NEAR_CLIP);
-
-      // 4a. 半透明深邃星河光轨路面（顶部从远景夜雾淡入）
-      const deckGrad = ctx.createLinearGradient(0, horizonY, 0, height);
-      deckGrad.addColorStop(0, "rgba(10, 18, 40, 0)");
-      deckGrad.addColorStop(0.16, "rgba(8, 16, 36, 0.42)");
-      deckGrad.addColorStop(0.75, "rgba(6, 12, 28, 0.72)");
-      deckGrad.addColorStop(1, "rgba(4, 8, 20, 0.84)");
-
-      ctx.beginPath();
-      ctx.moveTo(roadFarL.sx, roadFarL.sy);
-      ctx.lineTo(roadFarR.sx, roadFarR.sy);
-      ctx.lineTo(roadNearR.sx, roadNearR.sy);
-      ctx.lineTo(roadNearL.sx, roadNearL.sy);
-      ctx.closePath();
-      ctx.fillStyle = deckGrad;
-      ctx.fill();
-
-      // 4b. 击中时的周围轨道段瞬时暖金/星蓝辉光点亮
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      const laneFlashes = laneFlashesRef.current;
-      for (let i = laneFlashes.length - 1; i >= 0; i--) {
-        const lf = laneFlashes[i];
-        const elapsed = now - lf.bornAt;
-        if (elapsed >= lf.durationMs) {
-          laneFlashes.splice(i, 1);
-          continue;
-        }
-        const t = elapsed / lf.durationMs;
-        const intensity = Math.pow(1 - t, 1.7);
-
-        // 主轨道与相邻轨道柔和溢出点亮
-        const offsets = [-1, 0, 1] as const;
-        for (let oi = 0; oi < offsets.length; oi++) {
-          const targetLane = lf.lane + offsets[oi];
-          if (targetLane < 0 || targetLane >= LANE_COUNT) continue;
-          const spill = offsets[oi] === 0 ? 1 : 0.34;
-          const lWx0 = -ROAD_HALF_WIDTH + targetLane * LANE_WIDTH;
-          const lWx1 = lWx0 + LANE_WIDTH;
-
-          const fNearL = projectPoint(lWx0, 0, Z_JUDGE * 0.82);
-          const fNearR = projectPoint(lWx1, 0, Z_JUDGE * 0.82);
-          const fFarL = projectPoint(lWx0, 0, Z_JUDGE + 8.5);
-          const fFarR = projectPoint(lWx1, 0, Z_JUDGE + 8.5);
-
-          const flashGrad = ctx.createLinearGradient(0, fFarL.sy, 0, fNearL.sy);
-          if (lf.hasHarmony) {
-            flashGrad.addColorStop(0, "rgba(255, 218, 128, 0)");
-            flashGrad.addColorStop(
-              0.68,
-              `rgba(255, 220, 134, ${0.38 * intensity * spill})`
-            );
-            flashGrad.addColorStop(
-              0.88,
-              `rgba(255, 242, 198, ${0.56 * intensity * spill})`
-            );
-            flashGrad.addColorStop(1, "rgba(255, 218, 128, 0)");
-          } else {
-            flashGrad.addColorStop(0, "rgba(138, 194, 255, 0)");
-            flashGrad.addColorStop(
-              0.68,
-              `rgba(148, 202, 255, ${0.34 * intensity * spill})`
-            );
-            flashGrad.addColorStop(
-              0.88,
-              `rgba(218, 238, 255, ${0.5 * intensity * spill})`
-            );
-            flashGrad.addColorStop(1, "rgba(138, 194, 255, 0)");
-          }
-
-          ctx.beginPath();
-          ctx.moveTo(fFarL.sx, fFarL.sy);
-          ctx.lineTo(fFarR.sx, fFarR.sy);
-          ctx.lineTo(fNearR.sx, fNearR.sy);
-          ctx.lineTo(fNearL.sx, fNearL.sy);
-          ctx.closePath();
-          ctx.fillStyle = flashGrad;
-          ctx.fill();
-        }
-      }
-
-      // 4c. 8 条平行微光纵深轨道边线与中线（随深度从远景夜雾淡入）
-      const railGrad = ctx.createLinearGradient(0, horizonY, 0, height);
-      railGrad.addColorStop(0, "rgba(142, 186, 255, 0)");
-      railGrad.addColorStop(0.16, "rgba(142, 186, 255, 0.08)");
-      railGrad.addColorStop(0.74, "rgba(182, 214, 255, 0.24)");
-      railGrad.addColorStop(0.84, "rgba(246, 218, 152, 0.34)");
-      railGrad.addColorStop(1, "rgba(142, 186, 255, 0.06)");
-
-      const outerEdgeGrad = ctx.createLinearGradient(0, horizonY, 0, height);
-      outerEdgeGrad.addColorStop(0, "rgba(248, 218, 148, 0)");
-      outerEdgeGrad.addColorStop(0.18, "rgba(176, 210, 255, 0.16)");
-      outerEdgeGrad.addColorStop(0.78, "rgba(248, 220, 152, 0.48)");
-      outerEdgeGrad.addColorStop(1, "rgba(156, 196, 255, 0.1)");
-
-      for (let edge = 0; edge <= LANE_COUNT; edge++) {
-        const wx = -ROAD_HALF_WIDTH + edge * LANE_WIDTH;
-        const pFar = projectPoint(wx, 0, Z_MAX);
-        const pNear = projectPoint(wx, 0, Z_NEAR_CLIP);
-        const isOuter = edge === 0 || edge === LANE_COUNT;
-
-        ctx.beginPath();
-        ctx.moveTo(pFar.sx, pFar.sy);
-        ctx.lineTo(pNear.sx, pNear.sy);
-        ctx.strokeStyle = isOuter ? outerEdgeGrad : railGrad;
-        ctx.lineWidth = isOuter ? 1.8 : 0.9;
-        ctx.stroke();
-      }
-
-      // 4d. 随 BPM 迎面流淌的横向微光节拍线（重拍更亮带暖金微光，远处平滑淡入）
-      const maxFutureBeats = (Z_MAX - Z_JUDGE) / Z_UNITS_PER_BEAT;
-      const firstBeatLine = Math.floor(beat - 0.6);
-      const lastBeatLine = Math.ceil(beat + maxFutureBeats);
-
-      for (let b = firstBeatLine; b <= lastBeatLine; b++) {
-        const wz = Z_JUDGE + (b - beat) * Z_UNITS_PER_BEAT;
-        const fog = getDepthFogAlpha(wz);
-        if (fog <= 0.015) continue;
-
-        const isDownbeat = ((b % 4) + 4) % 4 === 0;
-        const pL = projectPoint(-ROAD_HALF_WIDTH, 0, wz);
-        const pR = projectPoint(ROAD_HALF_WIDTH, 0, wz);
-
-        const lineGrad = ctx.createLinearGradient(pL.sx, 0, pR.sx, 0);
-        if (isDownbeat) {
-          lineGrad.addColorStop(0, "rgba(250, 218, 146, 0)");
-          lineGrad.addColorStop(0.12, `rgba(250, 218, 146, ${0.42 * fog})`);
-          lineGrad.addColorStop(0.5, `rgba(255, 240, 198, ${0.55 * fog})`);
-          lineGrad.addColorStop(0.88, `rgba(250, 218, 146, ${0.42 * fog})`);
-          lineGrad.addColorStop(1, "rgba(250, 218, 146, 0)");
-        } else {
-          lineGrad.addColorStop(0, "rgba(156, 198, 255, 0)");
-          lineGrad.addColorStop(0.15, `rgba(156, 198, 255, ${0.16 * fog})`);
-          lineGrad.addColorStop(0.5, `rgba(196, 224, 255, ${0.22 * fog})`);
-          lineGrad.addColorStop(0.85, `rgba(156, 198, 255, ${0.16 * fog})`);
-          lineGrad.addColorStop(1, "rgba(156, 198, 255, 0)");
-        }
-
-        ctx.beginPath();
-        ctx.moveTo(pL.sx, pL.sy);
-        ctx.lineTo(pR.sx, pR.sy);
-        ctx.strokeStyle = lineGrad;
-        ctx.lineWidth = Math.max(0.6, (isDownbeat ? 1.9 : 1.0) * pL.scale);
-        ctx.stroke();
-      }
-
-      // 4e. 近景发光判定带（屏幕下方约 78% 处）
-      if (judgeBreathRef.current > 0.003) {
-        judgeBreathRef.current = Math.max(
-          0,
-          judgeBreathRef.current * Math.pow(0.05, dtSec)
-        );
-      }
-      const breath = judgeBreathRef.current;
-      const judgeL = projectPoint(-ROAD_HALF_WIDTH, 0, Z_JUDGE);
-      const judgeR = projectPoint(ROAD_HALF_WIDTH, 0, Z_JUDGE);
-
-      // 判定带柔和辉光底带
-      const bandAura = ctx.createLinearGradient(0, judgeY - 18, 0, judgeY + 18);
-      bandAura.addColorStop(0, "rgba(255, 224, 148, 0)");
-      bandAura.addColorStop(0.5, `rgba(255, 224, 148, ${0.16 + breath * 0.2})`);
-      bandAura.addColorStop(1, "rgba(148, 196, 255, 0)");
-      ctx.fillStyle = bandAura;
-      ctx.fillRect(judgeL.sx, judgeY - 18, judgeR.sx - judgeL.sx, 36);
-
-      // 判定带主亮线
-      const judgeGrad = ctx.createLinearGradient(judgeL.sx, 0, judgeR.sx, 0);
-      judgeGrad.addColorStop(0, "rgba(164, 206, 255, 0.12)");
-      judgeGrad.addColorStop(0.12, `rgba(255, 232, 174, ${0.72 + breath * 0.22})`);
-      judgeGrad.addColorStop(0.5, `rgba(255, 250, 232, ${0.92 + breath * 0.08})`);
-      judgeGrad.addColorStop(0.88, `rgba(255, 232, 174, ${0.72 + breath * 0.22})`);
-      judgeGrad.addColorStop(1, "rgba(164, 206, 255, 0.12)");
-
-      ctx.beginPath();
-      ctx.moveTo(judgeL.sx, judgeY);
-      ctx.lineTo(judgeR.sx, judgeY);
-      ctx.strokeStyle = judgeGrad;
-      ctx.lineWidth = 2.2 + breath * 1.4;
-      ctx.stroke();
-
-      // 8 条轨道判定带上的微光星点刻度
-      for (let lane = 0; lane < LANE_COUNT; lane++) {
-        const lp = projectPoint(laneToWorldX(lane), 0, Z_JUDGE);
-        ctx.beginPath();
-        ctx.arc(lp.sx, judgeY, 2.2 + breath * 0.8, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 240, 202, ${0.42 + breath * 0.35})`;
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 5. 迎面由小变大飞驰而来的 3D 发光星辰/晶莹光块音符（从远到近绘制）
+      // 5. 无轨道 3D 散落星海（仅用极微弱星尘引力细丝牵引前后星点）
       const { notes } = scheduleRef.current;
       const states = noteStatesRef.current;
+      const nextIdx = nextPendingIndexRef.current;
 
+      // 收集当前可见窗口内的星点（过去 1.4 拍淡出，未来 8.5 拍渐显）
       const visibleNotes: {
         note: ScheduledNote;
-        wz: number;
-        fog: number;
+        sx: number;
+        sy: number;
+        alpha: number;
+        deltaBeat: number;
         state: NoteTriggerState;
       }[] = [];
 
+      const lookBehindBeats = 1.4;
+      const lookAheadBeats = 8.5;
+
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i];
-        const wz = Z_JUDGE + (n.beatTime - beat) * Z_UNITS_PER_BEAT;
-        if (wz < Z_NEAR_CLIP) continue;
-        if (wz > Z_MAX) break;
+        const deltaBeat = n.beatTime - beat;
+        if (deltaBeat < -lookBehindBeats) continue;
+        if (deltaBeat > lookAheadBeats) break;
 
-        const fog = getDepthFogAlpha(wz);
-        if (fog <= 0.01) continue;
+        const state = states[i] ?? "pending";
+
+        // 远端平滑浮现，经过后柔和消散
+        let windowAlpha = 1;
+        if (deltaBeat > lookAheadBeats - 2.6) {
+          windowAlpha = Math.max(
+            0,
+            (lookAheadBeats - deltaBeat) / 2.6
+          );
+        } else if (deltaBeat < 0) {
+          windowAlpha = Math.max(0, 1 + deltaBeat / lookBehindBeats);
+        }
+        if (state !== "pending") {
+          windowAlpha *= 0.22;
+        }
+        if (windowAlpha <= 0.01) continue;
+
+        // 赋予每颗星点微妙的 3D 视差偏移
+        const px = n.nx * width + parallaxRef.current.x * (0.42 * n.depth);
+        const py = n.ny * height + parallaxRef.current.y * (0.42 * n.depth);
 
         visibleNotes.push({
           note: n,
-          wz,
-          fog,
-          state: states[i] ?? "pending",
+          sx: px,
+          sy: py,
+          alpha: windowAlpha,
+          deltaBeat,
+          state,
         });
       }
 
-      // 远处的音符先画，近处的音符后画，保证正确 3D 遮挡层次
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (let i = visibleNotes.length - 1; i >= 0; i--) {
-        const { note, wz, fog, state } = visibleNotes[i];
-        const deltaBeat = note.beatTime - beat;
-        const isPending = state === "pending";
+      // 5a. 极微弱星尘引力细丝（仅在可见星点间柔和牵引，绝无轨道网格）
+      for (let i = 0; i < visibleNotes.length - 1; i++) {
+        const a = visibleNotes[i];
+        const b = visibleNotes[i + 1];
+        if (b.note.index !== a.note.index + 1) continue;
 
-        // 命中后的音符柔和消散，避免越过判定带后遮挡视线
-        const stateFade = isPending
-          ? 1
-          : Math.max(0, 0.36 - Math.max(0, -deltaBeat) * 0.55);
-        const alpha = fog * stateFade;
-        if (alpha <= 0.015) continue;
+        const filamentAlpha =
+          Math.min(a.alpha, b.alpha) *
+          (b.note.index === nextIdx ? 0.24 : 0.11);
+        if (filamentAlpha <= 0.008) continue;
 
-        const isImminent =
-          isPending && deltaBeat >= -0.2 && deltaBeat <= 0.45;
-        const pt = projectPoint(note.wx, 0.06, wz);
-        const scale = pt.scale;
+        const dx = b.sx - a.sx;
+        const dy = b.sy - a.sy;
+        const dist = Math.hypot(dx, dy);
+        const bendDir = a.note.index % 2 === 0 ? -1 : 1;
+        const perpX = dist > 1 ? (-dy / dist) * bendDir : 0;
+        const perpY = dist > 1 ? (dx / dist) * bendDir : -1;
+        const ctrlOffset = Math.min(44, 14 + dist * 0.16);
+        const cx = (a.sx + b.sx) * 0.5 + perpX * ctrlOffset;
+        const cy = (a.sy + b.sy) * 0.5 + perpY * ctrlOffset;
 
-        // 晶莹光块宽度随轨道透视缩放
-        const halfBlockW = Math.max(3, LANE_WIDTH * 0.36 * (Math.min(width * 0.31, 410) / ROAD_HALF_WIDTH) * scale);
-        const halfBlockH = Math.max(1.8, (note.hasHarmony ? 7.2 : 5.2) * scale);
-        const haloR = Math.max(
-          5,
-          (note.hasHarmony ? (isImminent ? 42 : 31) : isImminent ? 30 : 22) *
-            scale
-        );
+        const grad = ctx.createLinearGradient(a.sx, a.sy, b.sx, b.sy);
+        grad.addColorStop(0, `rgba(248, 224, 174, ${filamentAlpha * 0.45})`);
+        grad.addColorStop(0.5, `rgba(196, 220, 255, ${filamentAlpha})`);
+        grad.addColorStop(1, `rgba(255, 242, 206, ${filamentAlpha * 0.55})`);
 
-        // 5a. 外层星辰辉光晕
-        const halo = ctx.createRadialGradient(pt.sx, pt.sy, 0, pt.sx, pt.sy, haloR);
+        ctx.beginPath();
+        ctx.moveTo(a.sx, a.sy);
+        ctx.quadraticCurveTo(cx, cy, b.sx, b.sy);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = b.note.index === nextIdx ? 1.15 : 0.75;
+        ctx.stroke();
+      }
+
+      // 5b. 散落呼吸星点与目标星点共振收缩光环
+      for (let i = 0; i < visibleNotes.length; i++) {
+        const { note, sx, sy, alpha, deltaBeat, state } = visibleNotes[i];
+        const isTarget = note.index === nextIdx && state === "pending";
+        const breath =
+          0.84 + 0.16 * Math.sin(now * 0.0032 + note.index * 1.15);
+
+        // 越接近拍点，星点自然明亮放大
+        const proximity =
+          state === "pending" && deltaBeat >= -0.35 && deltaBeat <= 2.2
+            ? Math.max(0, 1 - Math.abs(deltaBeat) / 2.2)
+            : 0;
+
+        const baseRadius =
+          (note.hasHarmony ? 4.4 : 3.2) *
+          note.depth *
+          (1 + proximity * 0.45);
+        const haloRadius =
+          (note.hasHarmony ? 26 : 19) *
+          note.depth *
+          breath *
+          (1 + proximity * 0.5);
+
+        // 柔和呼吸外晕
+        const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, haloRadius);
         if (note.hasHarmony) {
-          halo.addColorStop(0, `rgba(255, 250, 232, ${0.95 * alpha})`);
-          halo.addColorStop(0.32, `rgba(252, 210, 124, ${0.6 * alpha})`);
-          halo.addColorStop(0.68, `rgba(148, 196, 255, ${0.22 * alpha})`);
-          halo.addColorStop(1, "rgba(8, 14, 30, 0)");
+          halo.addColorStop(0, `rgba(255, 252, 240, ${0.95 * alpha})`);
+          halo.addColorStop(0.28, `rgba(248, 214, 146, ${0.58 * alpha})`);
+          halo.addColorStop(0.66, `rgba(232, 182, 126, ${0.18 * alpha})`);
+          halo.addColorStop(1, "rgba(0, 0, 0, 0)");
         } else {
-          halo.addColorStop(0, `rgba(255, 253, 245, ${0.92 * alpha})`);
-          halo.addColorStop(0.35, `rgba(176, 214, 255, ${0.52 * alpha})`);
-          halo.addColorStop(1, "rgba(8, 14, 30, 0)");
+          halo.addColorStop(0, `rgba(252, 254, 255, ${0.92 * alpha})`);
+          halo.addColorStop(0.3, `rgba(182, 216, 255, ${0.5 * alpha})`);
+          halo.addColorStop(0.68, `rgba(136, 178, 236, ${0.15 * alpha})`);
+          halo.addColorStop(1, "rgba(0, 0, 0, 0)");
         }
         ctx.beginPath();
-        ctx.arc(pt.sx, pt.sy, haloR, 0, Math.PI * 2);
+        ctx.arc(sx, sy, haloRadius, 0, Math.PI * 2);
         ctx.fillStyle = halo;
         ctx.fill();
 
-        // 5b. 晶莹透视光块（棱面菱角光条，近大远小）
+        // 明亮星核
         ctx.beginPath();
-        ctx.moveTo(pt.sx - halfBlockW, pt.sy);
-        ctx.lineTo(pt.sx - halfBlockW * 0.58, pt.sy - halfBlockH);
-        ctx.lineTo(pt.sx + halfBlockW * 0.58, pt.sy - halfBlockH);
-        ctx.lineTo(pt.sx + halfBlockW, pt.sy);
-        ctx.lineTo(pt.sx + halfBlockW * 0.58, pt.sy + halfBlockH);
-        ctx.lineTo(pt.sx - halfBlockW * 0.58, pt.sy + halfBlockH);
-        ctx.closePath();
-
-        const crystalGrad = ctx.createLinearGradient(
-          pt.sx - halfBlockW,
-          pt.sy,
-          pt.sx + halfBlockW,
-          pt.sy
-        );
-        if (note.hasHarmony) {
-          crystalGrad.addColorStop(0, `rgba(248, 198, 108, ${0.55 * alpha})`);
-          crystalGrad.addColorStop(0.5, `rgba(255, 252, 238, ${0.96 * alpha})`);
-          crystalGrad.addColorStop(1, `rgba(248, 198, 108, ${0.55 * alpha})`);
-        } else {
-          crystalGrad.addColorStop(0, `rgba(148, 198, 255, ${0.5 * alpha})`);
-          crystalGrad.addColorStop(0.5, `rgba(248, 252, 255, ${0.95 * alpha})`);
-          crystalGrad.addColorStop(1, `rgba(148, 198, 255, ${0.5 * alpha})`);
-        }
-        ctx.fillStyle = crystalGrad;
+        ctx.arc(sx, sy, baseRadius, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 252, 244, ${0.95 * alpha})`;
         ctx.fill();
 
-        // 5c. 音符中心精致星芒
-        if (isPending && scale > 0.16) {
-          drawCrossStarlight(
+        // 重拍或即将命中的星点叠加细腻微星芒
+        if (state === "pending" && (note.hasHarmony || proximity > 0.35)) {
+          drawSoftStarlight(
             ctx,
-            pt.sx,
-            pt.sy,
-            (note.hasHarmony ? (isImminent ? 32 : 22) : isImminent ? 20 : 14) *
-              scale,
-            Math.max(0.8, (note.hasHarmony ? 1.8 : 1.2) * scale),
-            0.84 * alpha,
-            "rgba(255, 254, 246, 0.98)",
+            sx,
+            sy,
+            (note.hasHarmony ? 22 : 15) * (0.85 + proximity * 0.5),
+            note.hasHarmony ? 1.5 : 1.1,
+            (0.55 + proximity * 0.4) * alpha,
+            "rgba(255, 254, 248, 0.96)",
             note.hasHarmony
-              ? "rgba(252, 214, 134, 0.5)"
-              : "rgba(174, 214, 255, 0.42)",
+              ? "rgba(248, 214, 144, 0.5)"
+              : "rgba(182, 216, 255, 0.44)",
             false
           );
         }
 
-        // 5d. 近中景待奏音符极轻简谱标注（远景隐藏，保持地平线纯净）
-        if (isPending && wz < 14 && wz > Z_JUDGE * 0.92) {
-          const labelFade = Math.min(1, (14 - wz) / 4.5) * fog;
+        // 当探索光团靠近目标星点时（deltaBeat <= 1.85），泛起柔和共振收缩光环提示踩拍
+        if (
+          isTarget &&
+          activeStatus !== "idle" &&
+          activeStatus !== "completed" &&
+          deltaBeat <= 1.85 &&
+          deltaBeat >= -0.32
+        ) {
+          const approachT = Math.max(0, Math.min(1, deltaBeat / 1.85));
+          const ringR = baseRadius * 1.45 + approachT * 46;
+          const ringAlpha =
+            (1 - Math.abs(approachT - 0.12) * 0.65) * 0.85 * alpha;
+
+          // 外圈柔和共振收缩环
+          ctx.beginPath();
+          ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+          ctx.strokeStyle = note.hasHarmony
+            ? `rgba(252, 224, 158, ${Math.max(0.12, ringAlpha)})`
+            : `rgba(202, 228, 255, ${Math.max(0.12, ringAlpha)})`;
+          ctx.lineWidth = 1.65 - approachT * 0.65;
+          ctx.stroke();
+
+          // 极近命中窗口内再叠加一层轻柔内共振圈
+          if (deltaBeat <= 0.65) {
+            const innerT = Math.max(0, deltaBeat / 0.65);
+            const innerR = baseRadius * 1.2 + innerT * 18;
+            ctx.beginPath();
+            ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(255, 248, 224, ${(1 - innerT * 0.5) * 0.72 * alpha})`;
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          }
+        }
+
+        // 仅在最近目标星点极轻显示简谱音名（保持整体星海纯净无杂字）
+        if (
+          state === "pending" &&
+          (isTarget || (deltaBeat >= 0 && deltaBeat <= 1.2))
+        ) {
           ctx.save();
           ctx.globalCompositeOperation = "source-over";
-          ctx.font = isImminent
+          ctx.font = isTarget
             ? "600 11px ui-monospace, SFMono-Regular, Menlo, monospace"
             : "500 10px ui-monospace, SFMono-Regular, Menlo, monospace";
           ctx.textAlign = "center";
           ctx.textBaseline = "bottom";
-          ctx.fillStyle = isImminent
-            ? `rgba(255, 240, 198, ${0.95 * labelFade})`
-            : `rgba(196, 218, 248, ${0.65 * labelFade})`;
-          ctx.fillText(
-            note.primaryLabel,
-            pt.sx,
-            pt.sy - halfBlockH - Math.max(4, 6 * scale)
-          );
+          ctx.fillStyle = isTarget
+            ? `rgba(255, 244, 212, ${0.88 * alpha})`
+            : `rgba(196, 216, 246, ${0.42 * alpha})`;
+          ctx.fillText(note.primaryLabel, sx, sy - baseRadius - 9);
           ctx.restore();
         }
       }
-      ctx.restore();
 
-      // 6. 地平线消失点柔雾薄纱（轻覆于极远端音轨与松林上方，强化大气透视融合）
-      const mistVeil = ctx.createLinearGradient(
-        0,
-        horizonY - 8,
-        0,
-        horizonY + height * 0.11
-      );
-      mistVeil.addColorStop(0, "rgba(17, 30, 58, 0.42)");
-      mistVeil.addColorStop(0.35, "rgba(14, 25, 50, 0.22)");
-      mistVeil.addColorStop(1, "rgba(8, 14, 30, 0)");
-      ctx.fillStyle = mistVeil;
-      ctx.fillRect(0, horizonY - 8, width, height * 0.11 + 8);
+      // 6. 探索光团（Wisp）与连续丝绸发光尾迹（Smooth Tapered Ribbon Trail）
+      if (trail.length >= 3) {
+        const tailPt = trail[0];
+        const headPt = trail[trail.length - 1];
 
-      // 7. 电影级击中特效层（透视光环 + 流光弧线 + 十字星芒 + 阻尼星尘粒子 + 漂浮发光音符）
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-
-      // 7a. 贴合 3D 透视路面的双层椭圆光环
-      const rings = ringsRef.current;
-      for (let i = rings.length - 1; i >= 0; i--) {
-        const rg = rings[i];
-        const elapsed = now - rg.bornAt - rg.delayMs;
-        if (elapsed < 0) continue;
-        if (elapsed >= rg.durationMs) {
-          rings.splice(i, 1);
-          continue;
-        }
-        const t = elapsed / rg.durationMs;
-        const easeOut = 1 - Math.pow(1 - t, 3);
-        const fade = Math.pow(1 - t, 1.5);
-        const pt = projectPoint(rg.wx, 0.02, Z_JUDGE);
-        const rx =
-          (0.18 + rg.maxWorldRadius * easeOut) *
-          (Math.min(width * 0.31, 410) / ROAD_HALF_WIDTH);
-        const ry = rx * 0.34; // 透视压扁比例
-
-        ctx.beginPath();
-        ctx.ellipse(pt.sx, pt.sy, rx, ry, 0, 0, Math.PI * 2);
-        if (rg.color === "gold") {
-          ctx.strokeStyle = `rgba(255, 224, 146, ${0.84 * fade})`;
-          ctx.lineWidth = 2.2 * (1 - t * 0.5);
-        } else if (rg.color === "blue") {
-          ctx.strokeStyle = `rgba(154, 206, 255, ${0.68 * fade})`;
-          ctx.lineWidth = 1.6 * (1 - t * 0.5);
-        } else {
-          ctx.strokeStyle = `rgba(182, 208, 246, ${0.32 * fade})`;
-          ctx.lineWidth = 1.1;
-        }
-        ctx.stroke();
-      }
-
-      // 7b. 与上一颗命中音符之间拉出的流光弧线（Chained Light Arc）
-      const arcs = arcsRef.current;
-      for (let i = arcs.length - 1; i >= 0; i--) {
-        const arc = arcs[i];
-        const elapsed = now - arc.bornAt;
-        if (elapsed >= arc.durationMs) {
-          arcs.splice(i, 1);
-          continue;
-        }
-        const t = elapsed / arc.durationMs;
-        const drawProgress = Math.min(1, t * 4.2); // 瞬间拉出整条弧线
-        const fade = Math.pow(1 - t, 1.55);
-
-        // 用分段二次贝塞尔按 drawProgress 丝滑描绘弧线
-        const segs = 20;
-        const maxSeg = Math.max(2, Math.round(segs * drawProgress));
-        const arcGrad = ctx.createLinearGradient(
-          arc.fromX,
-          arc.fromY,
-          arc.toX,
-          arc.toY
+        // 外层宽柔香槟金丝绸尾迹
+        const outerGrad = ctx.createLinearGradient(
+          tailPt.x,
+          tailPt.y,
+          headPt.x,
+          headPt.y
         );
-        if (arc.hasHarmony) {
-          arcGrad.addColorStop(0, `rgba(164, 210, 255, ${0.35 * fade})`);
-          arcGrad.addColorStop(0.5, `rgba(255, 232, 168, ${0.92 * fade})`);
-          arcGrad.addColorStop(1, `rgba(255, 252, 238, ${0.98 * fade})`);
-        } else {
-          arcGrad.addColorStop(0, `rgba(148, 198, 255, ${0.32 * fade})`);
-          arcGrad.addColorStop(0.5, `rgba(206, 232, 255, ${0.85 * fade})`);
-          arcGrad.addColorStop(1, `rgba(255, 242, 204, ${0.92 * fade})`);
-        }
+        outerGrad.addColorStop(0, "rgba(244, 204, 138, 0)");
+        outerGrad.addColorStop(0.35, "rgba(244, 206, 144, 0.16)");
+        outerGrad.addColorStop(0.75, "rgba(252, 228, 174, 0.44)");
+        outerGrad.addColorStop(1, "rgba(255, 250, 232, 0.78)");
+        drawSmoothTaperedRibbon(ctx, trail, 9.5, outerGrad, 0.82);
 
-        ctx.beginPath();
-        for (let s = 0; s <= maxSeg; s++) {
-          const u = s / segs;
-          const invU = 1 - u;
-          const x =
-            invU * invU * arc.fromX +
-            2 * invU * u * arc.ctrlX +
-            u * u * arc.toX;
-          const y =
-            invU * invU * arc.fromY +
-            2 * invU * u * arc.ctrlY +
-            u * u * arc.toY;
-          if (s === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-
-        // 外层柔和辉光带
-        ctx.strokeStyle = arcGrad;
-        ctx.lineWidth = (arc.hasHarmony ? 7.5 : 5.5) * fade + 1;
-        ctx.lineCap = "round";
-        ctx.globalAlpha = 0.42;
-        ctx.stroke();
-
-        // 内层锐利流光主丝
-        ctx.globalAlpha = 1;
-        ctx.lineWidth = (arc.hasHarmony ? 2.4 : 1.8) * (1 - t * 0.35);
-        ctx.stroke();
-
-        // 弧线上滑行的亮点流光珠
-        const headU = Math.min(1, t * 2.4);
-        const invH = 1 - headU;
-        const hx =
-          invH * invH * arc.fromX +
-          2 * invH * headU * arc.ctrlX +
-          headU * headU * arc.toX;
-        const hy =
-          invH * invH * arc.fromY +
-          2 * invH * headU * arc.ctrlY +
-          headU * headU * arc.toY;
-        const beadR = (arc.hasHarmony ? 9 : 6.5) * fade;
-        if (beadR > 0.8) {
-          const bead = ctx.createRadialGradient(hx, hy, 0, hx, hy, beadR);
-          bead.addColorStop(0, `rgba(255, 254, 246, ${fade})`);
-          bead.addColorStop(1, "rgba(255, 224, 148, 0)");
-          ctx.fillStyle = bead;
-          ctx.beginPath();
-          ctx.arc(hx, hy, beadR, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        // 内层细亮暖白丝绸核心
+        const innerGrad = ctx.createLinearGradient(
+          tailPt.x,
+          tailPt.y,
+          headPt.x,
+          headPt.y
+        );
+        innerGrad.addColorStop(0, "rgba(255, 248, 226, 0)");
+        innerGrad.addColorStop(0.45, "rgba(255, 244, 212, 0.26)");
+        innerGrad.addColorStop(1, "rgba(255, 254, 246, 0.96)");
+        drawSmoothTaperedRibbon(ctx, trail, 3.2, innerGrad, 0.95);
       }
 
-      // 7c. 耀眼十字星芒耀斑（Starburst Flare）
-      const flares = flaresRef.current;
-      for (let i = flares.length - 1; i >= 0; i--) {
-        const fl = flares[i];
-        const elapsed = now - fl.bornAt;
-        if (elapsed >= fl.durationMs) {
-          flares.splice(i, 1);
+      // 探索光团本体（暖白内核 + 香槟金柔晕 + 轻盈呼吸）
+      const wispPulse = 0.9 + 0.1 * Math.sin(now * 0.0055);
+      const wispAuraR = 34 * wispPulse;
+      const wispAura = ctx.createRadialGradient(
+        wisp.x,
+        wisp.y,
+        0,
+        wisp.x,
+        wisp.y,
+        wispAuraR
+      );
+      wispAura.addColorStop(0, "rgba(255, 254, 248, 0.98)");
+      wispAura.addColorStop(0.24, "rgba(255, 236, 186, 0.76)");
+      wispAura.addColorStop(0.56, "rgba(242, 198, 128, 0.24)");
+      wispAura.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.beginPath();
+      ctx.arc(wisp.x, wisp.y, wispAuraR, 0, Math.PI * 2);
+      ctx.fillStyle = wispAura;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(wisp.x, wisp.y, 4.6 * wispPulse, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 255, 250, 0.98)";
+      ctx.fill();
+
+      drawSoftStarlight(
+        ctx,
+        wisp.x,
+        wisp.y,
+        18 * wispPulse,
+        1.3,
+        0.78,
+        "rgba(255, 254, 248, 0.95)",
+        "rgba(248, 218, 152, 0.45)",
+        false
+      );
+
+      // 7. 阶段①：烟花高光内核瞬间闪耀 + 冲击星环
+      const coreFlashes = coreFlashesRef.current;
+      for (let i = coreFlashes.length - 1; i >= 0; i--) {
+        const cf = coreFlashes[i];
+        const elapsed = now - cf.bornAt;
+        if (elapsed >= cf.durationMs) {
+          coreFlashes.splice(i, 1);
           continue;
         }
-        const t = elapsed / fl.durationMs;
-        const pop = 1 - Math.pow(1 - Math.min(1, t * 4.5), 3);
-        const fade = Math.pow(1 - t, 1.7);
-        const pt = projectPoint(fl.wx, 0.08, Z_JUDGE);
+        const t = elapsed / cf.durationMs;
+        const pop = 1 - Math.pow(1 - Math.min(1, t * 5), 3);
+        const fade = Math.pow(1 - t, 1.75);
+        const themeSpec = FIREWORK_THEMES[cf.theme];
 
-        if (fl.kind === "hit") {
-          const maxRay = fl.hasHarmony ? 96 : 68;
-          const rayLen = maxRay * (0.45 + 0.55 * pop) * (1 - t * 0.22);
-
-          const bloomR = (fl.hasHarmony ? 50 : 35) * (0.65 + 0.35 * pop);
+        if (cf.kind === "hit") {
+          // 瞬时高光球核
+          const bloomR = (cf.hasHarmony ? 64 : 46) * (0.45 + 0.55 * pop);
           const bloom = ctx.createRadialGradient(
-            pt.sx,
-            pt.sy,
+            cf.x,
+            cf.y,
             0,
-            pt.sx,
-            pt.sy,
+            cf.x,
+            cf.y,
             bloomR
           );
-          bloom.addColorStop(0, `rgba(255, 254, 246, ${0.96 * fade})`);
-          bloom.addColorStop(0.32, `rgba(255, 218, 128, ${0.62 * fade})`);
-          bloom.addColorStop(0.68, `rgba(148, 198, 255, ${0.24 * fade})`);
-          bloom.addColorStop(1, "rgba(5, 8, 20, 0)");
+          bloom.addColorStop(0, `rgba(255, 254, 248, ${0.98 * fade})`);
+          bloom.addColorStop(0.28, themeSpec.coreMid.replace("0.72", (0.72 * fade).toFixed(3)));
+          bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
           ctx.beginPath();
-          ctx.arc(pt.sx, pt.sy, bloomR, 0, Math.PI * 2);
+          ctx.arc(cf.x, cf.y, bloomR, 0, Math.PI * 2);
           ctx.fillStyle = bloom;
           ctx.fill();
 
-          drawCrossStarlight(
+          // 锐利电影十字星芒闪耀
+          drawSoftStarlight(
             ctx,
-            pt.sx,
-            pt.sy,
-            rayLen,
-            fl.hasHarmony ? 3.3 : 2.5,
-            0.96 * fade,
-            "rgba(255, 254, 246, 1)",
-            "rgba(255, 216, 126, 0.58)",
+            cf.x,
+            cf.y,
+            (cf.hasHarmony ? 82 : 58) * (0.4 + 0.6 * pop),
+            cf.hasHarmony ? 2.8 : 2.1,
+            0.94 * fade,
+            themeSpec.coreBright,
+            `rgba(${themeSpec.ringRgb}, 0.52)`,
             true
           );
-        } else if (fl.kind === "auto") {
-          drawCrossStarlight(
-            ctx,
-            pt.sx,
-            pt.sy,
-            24 * pop,
-            1.4,
-            0.42 * fade,
-            "rgba(220, 234, 255, 0.85)",
-            "rgba(156, 194, 245, 0.3)",
-            false
-          );
-        }
-      }
 
-      // 7d. 阻尼星尘粒子爆发（总粒子上限 ≤ 180 保持 60fps）
-      const particles = particlesRef.current;
-      const frameDragPow = dtSec * 60;
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        const elapsed = now - p.bornAt;
-        if (elapsed >= p.lifeMs) {
-          particles.splice(i, 1);
-          continue;
-        }
-        const t = elapsed / p.lifeMs;
-        const alpha = Math.pow(1 - t, 1.45);
-
-        p.prevX = p.x;
-        p.prevY = p.y;
-
-        const damp = Math.pow(p.drag, frameDragPow);
-        p.vx *= damp;
-        p.vy = p.vy * damp + (isFlowing ? 26 : 12) * dtSec;
-        p.x += p.vx * dtSec;
-        p.y += p.vy * dtSec;
-
-        const trailX = p.prevX - p.vx * 0.022;
-        const trailY = p.prevY - p.vy * 0.022;
-        ctx.beginPath();
-        ctx.moveTo(trailX, trailY);
-        ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = p.glowColor;
-        ctx.globalAlpha = alpha * 0.85;
-        ctx.lineWidth = Math.max(0.8, p.size * (1 - t * 0.45));
-        ctx.lineCap = "round";
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(
-          p.x,
-          p.y,
-          Math.max(0.7, p.size * (1 - t * 0.35)),
-          0,
-          Math.PI * 2
-        );
-        ctx.fillStyle = p.color;
-        ctx.globalAlpha = alpha;
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      // 7e. 向上轻盈飘散的发光音符（♪ / ♫）
-      const glyphs = glyphsRef.current;
-      for (let i = glyphs.length - 1; i >= 0; i--) {
-        const g = glyphs[i];
-        const elapsed = now - g.bornAt;
-        if (elapsed >= g.lifeMs) {
-          glyphs.splice(i, 1);
-          continue;
-        }
-        const t = elapsed / g.lifeMs;
-        const sec = elapsed / 1000;
-        const fadeIn = Math.min(1, t * 5);
-        const fadeOut = Math.pow(1 - t, 1.35);
-        const alpha = fadeIn * fadeOut;
-
-        const gx = g.x + Math.sin(sec * g.swayFreq + g.phase) * g.swayAmp;
-        const gy = g.y + g.vy * sec * (1 - t * 0.25);
-        const scale = 0.85 + Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * 0.28;
-
-        ctx.save();
-        ctx.translate(gx, gy);
-        ctx.scale(scale, scale);
-
-        const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, g.size * 1.15);
-        if (g.color === "gold") {
-          glow.addColorStop(0, `rgba(255, 232, 168, ${0.42 * alpha})`);
-          glow.addColorStop(1, "rgba(255, 214, 128, 0)");
+          // 轻盈瞬时扩散光环
+          const ringR = 10 + (cf.hasHarmony ? 84 : 62) * (1 - Math.pow(1 - t, 3));
+          ctx.beginPath();
+          ctx.arc(cf.x, cf.y, ringR, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${themeSpec.ringRgb}, ${0.56 * fade})`;
+          ctx.lineWidth = 1.6 * (1 - t * 0.6);
+          ctx.stroke();
         } else {
-          glow.addColorStop(0, `rgba(176, 218, 255, ${0.4 * alpha})`);
-          glow.addColorStop(1, "rgba(136, 192, 255, 0)");
+          // 漏拍柔声代奏 / 窗口外轻触：极克制小涟漪
+          const softR = 8 + (cf.kind === "auto" ? 36 : 24) * (1 - Math.pow(1 - t, 2.5));
+          ctx.beginPath();
+          ctx.arc(cf.x, cf.y, softR, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(196, 222, 255, ${0.32 * fade})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
         }
-        ctx.fillStyle = glow;
+      }
+
+      // 8. 阶段②：40~56 根物理拖尾烟花束（重力下垂 + 空气阻尼 + 连续弯曲流光尾迹 + 末段二次微闪）
+      const sparks = sparksRef.current;
+      const frameDragPow = dtSec * 60;
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        const elapsed = now - sp.bornAt;
+        if (elapsed >= sp.lifeMs) {
+          sparks.splice(i, 1);
+          continue;
+        }
+
+        const t = elapsed / sp.lifeMs;
+        const alpha = Math.pow(1 - t, 1.38);
+
+        // 物理推进：空气阻尼减速 + 轻微重力下垂
+        const damp = Math.pow(sp.drag, frameDragPow);
+        sp.vx *= damp;
+        sp.vy = sp.vy * damp + sp.gravity * dtSec;
+        sp.x += sp.vx * dtSec;
+        sp.y += sp.vy * dtSec;
+
+        // 写入环形历史缓冲，保留最近 SPARK_HISTORY_SIZE 个弯曲轨迹点
+        sp.trailHead = (sp.trailHead + 1) % SPARK_HISTORY_SIZE;
+        sp.trailX[sp.trailHead] = sp.x;
+        sp.trailY[sp.trailHead] = sp.y;
+        if (sp.trailLen < SPARK_HISTORY_SIZE) {
+          sp.trailLen += 1;
+        }
+
+        // 8a. 连续弯曲细长流光尾迹（按段从尾到头渐变提亮与增粗）
+        if (sp.trailLen >= 2) {
+          const oldestIdx =
+            (sp.trailHead - sp.trailLen + 1 + SPARK_HISTORY_SIZE) %
+            SPARK_HISTORY_SIZE;
+          let prevX = sp.trailX[oldestIdx];
+          let prevY = sp.trailY[oldestIdx];
+
+          ctx.lineCap = "round";
+          for (let s = 1; s < sp.trailLen; s++) {
+            const idx = (oldestIdx + s) % SPARK_HISTORY_SIZE;
+            const curX = sp.trailX[idx];
+            const curY = sp.trailY[idx];
+            const segFrac = s / (sp.trailLen - 1); // 0=尾端, 1=火花头
+
+            ctx.beginPath();
+            ctx.moveTo(prevX, prevY);
+            ctx.lineTo(curX, curY);
+            ctx.strokeStyle = `rgba(${sp.trailRgb}, ${(alpha * segFrac * 0.78).toFixed(3)})`;
+            ctx.lineWidth = Math.max(0.55, sp.size * segFrac * (1 - t * 0.35));
+            ctx.stroke();
+
+            prevX = curX;
+            prevY = curY;
+          }
+        }
+
+        // 8b. 火花头部明亮星点 + 末段二次微闪（Crackling Glitter）
+        let headRadius = Math.max(0.65, sp.size * (1 - t * 0.4));
+        let headAlpha = alpha;
+        let isGlitterPeak = false;
+
+        if (sp.hasGlitter && t > 0.5) {
+          const glitterWave = Math.sin(
+            elapsed * 0.001 * sp.glitterFreq + sp.glitterPhase
+          );
+          if (glitterWave > 0.58) {
+            isGlitterPeak = true;
+            headRadius *= 1.55;
+            headAlpha = Math.min(1, alpha * 1.65);
+          } else {
+            headAlpha = alpha * 0.45;
+          }
+        }
+
         ctx.beginPath();
-        ctx.arc(0, 0, g.size * 1.15, 0, Math.PI * 2);
+        ctx.arc(sp.x, sp.y, headRadius, 0, Math.PI * 2);
+        ctx.fillStyle = isGlitterPeak
+          ? `rgba(${sp.glitterRgb}, ${headAlpha.toFixed(3)})`
+          : sp.headColor;
+        ctx.globalAlpha = isGlitterPeak ? 1 : headAlpha;
         ctx.fill();
 
-        ctx.font = `500 ${g.size}px "Playfair Display", Georgia, serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle =
-          g.color === "gold"
-            ? `rgba(255, 246, 212, ${alpha})`
-            : `rgba(222, 240, 255, ${alpha})`;
-        ctx.fillText(g.glyph, 0, 0);
-        ctx.restore();
+        if (isGlitterPeak) {
+          // 末段二次微闪极轻十字星花
+          const gLen = headRadius * 3.4;
+          ctx.beginPath();
+          ctx.moveTo(sp.x - gLen, sp.y);
+          ctx.lineTo(sp.x + gLen, sp.y);
+          ctx.moveTo(sp.x, sp.y - gLen);
+          ctx.lineTo(sp.x, sp.y + gLen);
+          ctx.strokeStyle = `rgba(${sp.glitterRgb}, ${(headAlpha * 0.75).toFixed(3)})`;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
       }
+
+      // 9. 前景 5 颗极大极柔的失焦散景光斑（Bokeh），拉出电影大光圈实拍景深
+      const minDim = Math.min(width, height);
+      for (let i = 0; i < FOREGROUND_BOKEH_ORBS.length; i++) {
+        const orb = FOREGROUND_BOKEH_ORBS[i];
+        const t = now * 0.001 * orb.driftSpeed + orb.phase;
+        const ox =
+          orb.nx * width +
+          Math.sin(t) * orb.driftAmpX +
+          parallaxRef.current.x * orb.parallaxScale;
+        const oy =
+          orb.ny * height +
+          Math.cos(t * 0.85) * orb.driftAmpY +
+          parallaxRef.current.y * orb.parallaxScale;
+        const r = minDim * orb.radiusRatio;
+
+        const bokehGrad = ctx.createRadialGradient(ox, oy, r * 0.12, ox, oy, r);
+        bokehGrad.addColorStop(0, orb.colorInner);
+        bokehGrad.addColorStop(0.65, orb.colorInner.replace(/0\.\d+\)$/, "0.025)"));
+        bokehGrad.addColorStop(1, orb.colorOuter);
+
+        ctx.beginPath();
+        ctx.arc(ox, oy, r, 0, Math.PI * 2);
+        ctx.fillStyle = bokehGrad;
+        ctx.fill();
+      }
+
       ctx.restore();
 
-      // 8. 预备拍极简悬浮数字（4 -> 3 -> 2 -> 1，柔和浮在判定带上方）
+      // 10. 预备拍极简悬浮数字（4 -> 3 -> 2 -> 1，柔和浮现于夜空中央）
       if (activeStatus === "countin" && countinNumberRef.current !== null) {
-        const pulseElapsed = Math.min(1, (now - countinPulseTsRef.current) / 460);
-        const scale = 1 + (1 - pulseElapsed) * 0.22;
-        const fade = 0.92 - pulseElapsed * 0.28;
+        const pulseElapsed = Math.min(
+          1,
+          (now - countinPulseTsRef.current) / 460
+        );
+        const scale = 1 + (1 - pulseElapsed) * 0.2;
+        const fade = 0.9 - pulseElapsed * 0.26;
         const cx = width * 0.5;
-        const cy = judgeY - 82;
+        const cy = height * 0.44;
 
         ctx.save();
         ctx.translate(cx, cy);
         ctx.scale(scale, scale);
 
-        const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, 42);
-        halo.addColorStop(0, `rgba(255, 224, 146, ${0.26 * fade})`);
-        halo.addColorStop(1, "rgba(5, 8, 20, 0)");
+        const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, 44);
+        halo.addColorStop(0, `rgba(250, 222, 162, ${0.24 * fade})`);
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(0, 0, 42, 0, Math.PI * 2);
+        ctx.arc(0, 0, 44, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.font = '600 44px "Playfair Display", Georgia, serif';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = `rgba(255, 242, 202, ${fade})`;
+        ctx.fillStyle = `rgba(255, 244, 212, ${fade})`;
         ctx.fillText(String(countinNumberRef.current), 0, 0);
         ctx.restore();
       }
     },
-    [projectPoint]
+    [computeWispTargetPosition]
   );
 
   /**
@@ -1945,8 +1548,6 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         const songElapsedMs = now - songOriginMsRef.current;
         const beat = songElapsedMs / beatMs;
         currentBeatRef.current = beat;
-        // 两侧山湖夜景推进速度与曲目 BPM 严丝合缝同步
-        worldZRef.current += (dtSec * 1000 / beatMs) * Z_UNITS_PER_BEAT;
 
         // 1. 预备拍（-4 -> 0）计数与轻柔节拍点
         if (activeStatus === "countin") {
@@ -1981,7 +1582,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
           }
         }
 
-        // 3. 示范试听：到点满音量自动奏响并触发全套 3D 击中特效
+        // 3. 示范试听：到点满音量自动奏响并绽放完整电影烟花
         if (statusRef.current === "demo") {
           let cursor = nextPendingIndexRef.current;
           while (cursor < notes.length) {
@@ -2017,32 +1618,25 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         if (
           (statusRef.current === "playing" || statusRef.current === "demo") &&
           nextPendingIndexRef.current >= notes.length &&
-          beat >= totalBeats + 1.4
+          beat >= totalBeats + 1.8
         ) {
           statusRef.current = "completed";
           setStatus("completed");
         }
-      } else if (activeStatus === "idle" || activeStatus === "completed") {
-        // 待机与终曲时保持极轻缓的夜色低空巡航感
-        worldZRef.current += dtSec * 1.45;
       }
 
-      render3DStageFrame(now, dtSec);
+      renderValleyNightFrame(now, dtSec);
       rafIdRef.current = window.requestAnimationFrame(tick);
     };
 
     rafIdRef.current = window.requestAnimationFrame(tick);
-  }, [fireScheduledNote, render3DStageFrame]);
+  }, [fireScheduledNote, renderValleyNightFrame]);
 
   const clearTransientEffects = useCallback(() => {
-    flaresRef.current = [];
-    ringsRef.current = [];
-    arcsRef.current = [];
-    glyphsRef.current = [];
-    laneFlashesRef.current = [];
-    particlesRef.current = [];
-    lastHitAnchorRef.current = null;
-    judgeBreathRef.current = 0;
+    coreFlashesRef.current = [];
+    ambientFlashesRef.current = [];
+    sparksRef.current = [];
+    wispTrailRef.current = [];
   }, []);
 
   const resetStage = useCallback(
@@ -2064,7 +1658,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   );
 
   /**
-   * 开始 3D 星轨飞行演奏（带 4 拍轻柔预备拍 4 → 3 → 2 → 1）
+   * 开始夜谷星海烟花演奏（带 4 拍轻柔预备拍 4 → 3 → 2 → 1）
    */
   const startPlayingWithCountIn = useCallback(() => {
     audioEngine.unlock();
@@ -2138,8 +1732,8 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     setPlayedCount(0);
 
     const now = performance.now();
-    songOriginMsRef.current = now + 0.45 * beatMs;
-    currentBeatRef.current = -0.45;
+    songOriginMsRef.current = now + 0.5 * beatMs;
+    currentBeatRef.current = -0.5;
     lastPulseBeatRef.current = -1;
 
     statusRef.current = "demo";
@@ -2147,7 +1741,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   }, [clearTransientEffects, resetStage]);
 
   /**
-   * 核心踩拍处理（任意字母/数字/空格键 或 点击画面共用）
+   * 核心踩拍处理（任意字母/数字/空格键 或 轻触画面共用）
    */
   const handleStageTap = useCallback(() => {
     const active = statusRef.current;
@@ -2197,15 +1791,22 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
       }
       fireScheduledNote(bestNote, "hit");
     } else {
-      // 窗口外轻触：在下一颗待奏音符对应轨道或中央判定带轻闪微光，不报错不扣分
-      const nextNote = notes[nextPendingIndexRef.current];
-      const tapLane = nextNote ? nextNote.lane : Math.floor(LANE_COUNT / 2);
-      const tapWx = nextNote ? nextNote.wx : 0;
-      spawnHitExplosion(tapLane, tapWx, currentBeatRef.current, false, "tap");
+      // 窗口外轻触：在探索光团当前位置轻闪微光涟漪，不报错不扣分
+      spawnCinematicFirework(
+        wispPosRef.current.nx,
+        wispPosRef.current.ny,
+        false,
+        "tap"
+      );
     }
-  }, [fireScheduledNote, resumeStage, spawnHitExplosion, startPlayingWithCountIn]);
+  }, [
+    fireScheduledNote,
+    resumeStage,
+    spawnCinematicFirework,
+    startPlayingWithCountIn,
+  ]);
 
-  // 视口 Retina 尺寸同步、离屏夜空山峦缓存与卸载彻底清理
+  // 视口 Retina 尺寸同步与卸载彻底清理动画帧
   useEffect(() => {
     const syncCanvasSize = () => {
       const canvas = canvasRef.current;
@@ -2221,7 +1822,6 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
-      backdropCanvasRef.current = buildNightStageBackdrop(width, height);
     };
 
     syncCanvasSize();
@@ -2237,12 +1837,12 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     };
   }, [startStageLoop]);
 
-  // 切歌时重置 3D 星轨
+  // 切歌时重置星海与光团
   useEffect(() => {
     resetStage(schedule.notes.length);
   }, [resetStage, schedule]);
 
-  // 全局键盘监听：任意字母/数字/空格键踩拍；优先 e.code、防 e.repeat、聚焦输入框暂停、Space 阻止页面滚动
+  // 全局键盘监听：任意字母/数字/空格键踩拍；优先 e.code、防 e.repeat、聚焦输入框暂停、Space 阻止滚动
   useEffect(() => {
     const isEditableElement = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
@@ -2283,12 +1883,15 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     };
   }, [handleStageTap]);
 
-  const loadGeneratedSong = useCallback((nextSong: PianoSong, infoText: string) => {
-    setCustomSong(nextSong);
-    setSelectedSongId(nextSong.id);
-    setScoreFeedback({ type: "info", text: infoText });
-    inputRef.current?.blur();
-  }, []);
+  const loadGeneratedSong = useCallback(
+    (nextSong: PianoSong, infoText: string) => {
+      setCustomSong(nextSong);
+      setSelectedSongId(nextSong.id);
+      setScoreFeedback({ type: "info", text: infoText });
+      inputRef.current?.blur();
+    },
+    []
+  );
 
   const handleGenerateScore = useCallback(async () => {
     if (isComposingScore) return;
@@ -2309,8 +1912,8 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         return;
       }
       const infoText = parsed.truncated
-        ? `已解析自由简谱（原 ${parsed.rawNoteCount} 音，已截取前 ${parsed.song.notes.length} 音），按任意键飞驰演奏。`
-        : `已解析自由简谱（共 ${parsed.song.notes.length} 音），按任意键开启夜色飞行。`;
+        ? `已解析自由简谱（原 ${parsed.rawNoteCount} 音，已截取前 ${parsed.song.notes.length} 音），按任意键点亮夜谷烟花。`
+        : `已解析自由简谱（共 ${parsed.song.notes.length} 音），按任意键开启夜谷星海旅途。`;
       loadGeneratedSong(parsed.song, infoText);
       return;
     }
@@ -2384,13 +1987,67 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   const isDemo = status === "demo";
 
   return (
-    <div className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#040712] select-none">
-      {/* 1. 铺满 100vw × 100vh 高清 Retina 3D 纵深星轨与夜色山湖舞台 */}
+    <div className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#050814] select-none">
+      {/* 1. 电影写实夜谷底图层（柔和深空渐变兜底 + /images/valley-night.jpg + Ken Burns 呼吸缩放 & Parallax ±14px） */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+        style={{
+          background:
+            "radial-gradient(ellipse 85% 60% at 50% 24%, #101D38 0%, #091124 48%, #040712 100%)",
+        }}
+      >
+        <div
+          ref={backdropTransformRef}
+          className="absolute inset-0 h-full w-full will-change-transform"
+          style={{ transform: "translate3d(0px, 0px, 0) scale(1.065)" }}
+        >
+          {!bgImageFailed ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src="/images/valley-night.jpg"
+              alt=""
+              draggable={false}
+              onError={() => setBgImageFailed(true)}
+              className="h-full w-full object-cover object-center brightness-[0.88] contrast-[1.04]"
+            />
+          ) : (
+            /* 底图缺失时的柔和深空夜谷渐变兜底 */
+            <div
+              className="h-full w-full"
+              style={{
+                background:
+                  "radial-gradient(ellipse 90% 48% at 50% 78%, rgba(28, 46, 82, 0.42) 0%, rgba(12, 22, 46, 0.24) 45%, rgba(5, 8, 20, 0) 80%), linear-gradient(180deg, #050916 0%, #0B1630 52%, #070E1F 78%, #040710 100%)",
+              }}
+            />
+          )}
+        </div>
+
+        {/* 柔和夜色氛围色调微融层，确保烟花与星海拥有高对比度电影层次 */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(4, 7, 18, 0.34) 0%, rgba(6, 11, 24, 0.14) 44%, rgba(5, 9, 20, 0.46) 100%)",
+          }}
+        />
+
+        {/* 边缘电影暗角（Vignette） */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(ellipse 74% 68% at 50% 48%, rgba(4, 7, 16, 0) 42%, rgba(3, 5, 13, 0.62) 100%)",
+          }}
+        />
+      </div>
+
+      {/* 2. 透明全屏 Retina 光学 Canvas（无轨道星海 + 探索光团丝绸尾迹 + 双阶段物理烟花 + 山谷反光 + 前景失焦散景） */}
       <canvas
         ref={canvasRef}
         role="button"
         tabIndex={-1}
-        aria-label="3D 纵深星轨舞台：按任意键或点击画面踩拍"
+        aria-label="夜谷星海烟花舞台：按任意键或轻触画面踩拍"
         onPointerDown={(e) => {
           if (e.button === 0) {
             e.preventDefault();
@@ -2400,7 +2057,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         className="absolute inset-0 h-full w-full cursor-pointer touch-none"
       />
 
-      {/* 2. 顶部边缘极轻无框透明悬浮层（选曲 + 极简无框简谱/AI 输入） */}
+      {/* 3. 顶部边缘极轻无框透明悬浮层（选曲 + 极简无框简谱/AI 输入） */}
       <div className="pointer-events-none fixed top-14 right-0 left-0 z-20 flex flex-col items-center gap-2.5 px-6 sm:top-16 sm:px-10">
         <div
           role="tablist"
@@ -2423,7 +2080,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
                 className={`group relative inline-flex cursor-pointer items-center gap-1.5 py-0.5 text-xs tracking-[0.14em] transition-colors duration-200 sm:text-[13px] ${
                   isSelected
                     ? "text-[#FFF6E0]"
-                    : "text-[#8DA3C8]/65 hover:text-[#DCE8FF]"
+                    : "text-[#B6C8E8]/65 hover:text-[#EAF1FF]"
                 }`}
               >
                 {isCustom ? (
@@ -2446,7 +2103,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
 
         {/* 极简无框简谱 / AI 定制输入细线 */}
         <div className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-1">
-          <div className="flex w-full items-center gap-2 border-b border-white/12 pb-1 transition-colors duration-200 focus-within:border-[#F6D68B]/55">
+          <div className="flex w-full items-center gap-2 border-b border-white/15 pb-1 transition-colors duration-200 focus-within:border-[#F6D68B]/60">
             <input
               ref={inputRef}
               type="text"
@@ -2478,7 +2135,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
               }}
               placeholder="粘贴简谱（如 1 1 5 5 6 6 5）或描述想弹的风格..."
               aria-label="粘贴简谱或描述想弹的风格与心情"
-              className="min-w-0 flex-1 bg-transparent text-center text-xs tracking-wide text-[#EDF2FF]/90 placeholder:text-[#7E94BA]/55 focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-center text-xs tracking-wide text-[#F0F4FF]/90 placeholder:text-[#98AFD4]/55 focus:outline-none"
             />
 
             <button
@@ -2507,7 +2164,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
               className={`text-center text-[11px] tracking-wide ${
                 scoreFeedback.type === "error"
                   ? "text-[#E69386]"
-                  : "text-[#B6CAEE]/80"
+                  : "text-[#C4D5F2]/85"
               }`}
             >
               {scoreFeedback.text}
@@ -2516,36 +2173,36 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
         </div>
       </div>
 
-      {/* 3. 底部边缘极轻无框透明悬浮控制层 */}
+      {/* 4. 底部边缘极轻无框透明悬浮控制层 */}
       <div className="pointer-events-none fixed right-0 bottom-5 left-0 z-20 flex flex-col items-center gap-3 px-6 sm:bottom-7">
         {status === "idle" && (
-          <p className="text-xs tracking-[0.18em] text-[#B8CCF0]/65">
-            按任意键 或 轻触画面 · 沿夜色星轨向前飞行踩拍
+          <p className="text-xs tracking-[0.18em] text-[#C8D8F4]/70">
+            按任意键 或 轻触画面 · 随光团穿梭夜谷点亮烟花
           </p>
         )}
         {status === "paused" && (
-          <p className="text-xs tracking-[0.18em] text-[#F6D68B]/75">
-            已暂停 · 按任意键继续飞行
+          <p className="text-xs tracking-[0.18em] text-[#F6D68B]/80">
+            已暂停 · 按任意键继续旅途
           </p>
         )}
         {status === "completed" && (
           <p className="text-xs tracking-[0.18em] text-[#F6D68B]/85">
-            夜航演奏完毕 · 按任意键再飞一遍
+            夜谷烟花演奏完毕 · 按任意键再飞一遍
           </p>
         )}
 
         {/* 极细星光进度丝线 + 曲目 BPM 读数 */}
         <div className="flex w-full max-w-sm items-center gap-3">
-          <span className="font-mono text-[10px] tracking-[0.16em] text-[#8DA3C8]/65">
+          <span className="font-mono text-[10px] tracking-[0.16em] text-[#A2B6D8]/70">
             {song.bpm} BPM
           </span>
-          <div className="h-[1.5px] flex-1 overflow-hidden bg-white/10">
+          <div className="h-[1.5px] flex-1 overflow-hidden bg-white/12">
             <div
-              className="h-full bg-gradient-to-r from-[#8DBBFF]/80 via-[#F6D68B] to-[#FFF8E4] transition-all duration-300 ease-out"
+              className="h-full bg-gradient-to-r from-[#A2C4F6]/80 via-[#F6D68B] to-[#FFF8E4] transition-all duration-300 ease-out"
               style={{ width: `${progressRatio}%` }}
             />
           </div>
-          <span className="font-mono text-[10px] tracking-[0.16em] text-[#8DA3C8]/75">
+          <span className="font-mono text-[10px] tracking-[0.16em] text-[#A2B6D8]/80">
             <strong className="font-normal text-[#F6D68B]">
               {Math.min(playedCount, totalNotes)}
             </strong>
@@ -2585,7 +2242,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
             className={`inline-flex cursor-pointer items-center gap-1.5 text-xs tracking-[0.14em] transition-colors duration-200 ${
               isDemo
                 ? "text-[#F2A69A] hover:text-[#FFC4BA]"
-                : "text-[#A7BBE0]/80 hover:text-[#EDF4FF]"
+                : "text-[#B6C8E8]/85 hover:text-[#EFF5FF]"
             }`}
           >
             {isDemo ? (
@@ -2595,7 +2252,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
               </>
             ) : (
               <>
-                <Headphones className="h-3.5 w-3.5 text-[#9CC2FF]/85" />
+                <Headphones className="h-3.5 w-3.5 text-[#A8C8FA]/85" />
                 <span>示范试听</span>
               </>
             )}
@@ -2607,7 +2264,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
               e.currentTarget.blur();
               resetStage();
             }}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs tracking-[0.14em] text-[#A7BBE0]/80 transition-colors duration-200 hover:text-[#EDF4FF]"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-xs tracking-[0.14em] text-[#B6C8E8]/85 transition-colors duration-200 hover:text-[#EFF5FF]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>重来</span>
@@ -2623,7 +2280,7 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
             className={`inline-flex cursor-pointer items-center gap-1.5 text-xs tracking-[0.14em] transition-colors duration-200 ${
               heartbeatEnabled
                 ? "text-[#F6D68B]/90 hover:text-[#FFF1CC]"
-                : "text-[#7A90B6]/55 hover:text-[#B8CCF0]"
+                : "text-[#8DA2C8]/55 hover:text-[#C8D8F4]"
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
