@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Disc3, Volume2, VolumeX } from "lucide-react";
+import { audioEngine } from "@/lib/audioEngine";
 
 type ThemeId = "vinyl" | "rain" | "tape";
 
@@ -22,7 +23,29 @@ export default function HomePage() {
 
   useEffect(() => {
     textareaRef.current?.focus();
+
+    const handleFirstInteraction = () => {
+      audioEngine.unlock();
+    };
+
+    window.addEventListener("pointerdown", handleFirstInteraction, {
+      once: true,
+      passive: true,
+    });
+    window.addEventListener("keydown", handleFirstInteraction, {
+      once: true,
+      passive: true,
+    });
+
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstInteraction);
+      window.removeEventListener("keydown", handleFirstInteraction);
+    };
   }, []);
+
+  useEffect(() => {
+    audioEngine.setMuted(isMuted);
+  }, [isMuted]);
 
   const charCount = text.length;
   const trimmedLength = text.trim().length;
@@ -31,6 +54,25 @@ export default function HomePage() {
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextValue = e.target.value.slice(0, MAX_CHARS);
     setText(nextValue);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    audioEngine.triggerKey({
+      code: e.code,
+      key: e.key,
+      metaKey: e.metaKey,
+      ctrlKey: e.ctrlKey,
+      altKey: e.altKey,
+      repeat: e.repeat,
+    });
+  };
+
+  const handleToggleMute = () => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      audioEngine.setMuted(next);
+      return next;
+    });
   };
 
   return (
@@ -77,7 +119,7 @@ export default function HomePage() {
         {/* 音量开关 */}
         <button
           type="button"
-          onClick={() => setIsMuted((prev) => !prev)}
+          onClick={handleToggleMute}
           aria-label={isMuted ? "取消静音" : "静音"}
           title={isMuted ? "点击开启声音" : "点击静音"}
           className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#2E2A26] bg-[#1C1A18]/80 text-[#A89E8E] transition-colors duration-200 hover:border-[#D49A6A]/45 hover:text-[#EDE6D8]"
@@ -97,6 +139,7 @@ export default function HomePage() {
             ref={textareaRef}
             value={text}
             onChange={handleTextChange}
+            onKeyDown={handleKeyDown}
             rows={6}
             spellCheck={false}
             placeholder="写下此刻的想法，每个按键都是一粒音符..."
