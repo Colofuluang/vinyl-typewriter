@@ -1,8 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Play, RotateCcw, Square } from "lucide-react";
+import {
+  CheckCircle2,
+  Loader2,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+} from "lucide-react";
 import { audioEngine, type KeySoundResult } from "@/lib/audioEngine";
+import { isJianpuInput, parseJianpuToSong } from "@/lib/jianpuParser";
 import {
   PIANO_KEY_BY_CODE,
   PIANO_KEY_BY_LETTER,
@@ -10,6 +18,7 @@ import {
   PIANO_KEY_ROWS,
   PIANO_SONGS,
   type PianoKeyDef,
+  type PianoSong,
 } from "@/lib/pianoSongs";
 
 interface PianoRoomProps {
@@ -17,8 +26,11 @@ interface PianoRoomProps {
 }
 
 const PREVIEW_AHEAD = 7;
+const AI_PROMPT_MIN_LENGTH = 2;
+const AI_PROMPT_MAX_LENGTH = 120;
 
 export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
+  const [customSong, setCustomSong] = useState<PianoSong | null>(null);
   const [selectedSongId, setSelectedSongId] = useState<string>(PIANO_SONGS[0].id);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isDemoPlaying, setIsDemoPlaying] = useState<boolean>(false);
@@ -26,8 +38,23 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
   const [pressedCode, setPressedCode] = useState<string | null>(null);
   const [lastPlayedLabel, setLastPlayedLabel] = useState<string>("READY");
 
+  // 顶部自由简谱 / AI 定制琴谱输入框状态
+  const [scoreInput, setScoreInput] = useState<string>("");
+  const [isComposingScore, setIsComposingScore] = useState<boolean>(false);
+  const [scoreFeedback, setScoreFeedback] = useState<{
+    type: "info" | "error";
+    text: string;
+  } | null>(null);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const isImeComposingRef = useRef<boolean>(false);
+
+  const allSongs: readonly PianoSong[] = customSong
+    ? [customSong, ...PIANO_SONGS]
+    : PIANO_SONGS;
+
   const song =
-    PIANO_SONGS.find((item) => item.id === selectedSongId) ?? PIANO_SONGS[0];
+    allSongs.find((item) => item.id === selectedSongId) ?? PIANO_SONGS[0];
   const totalNotes = song.notes.length;
   const isCompleted = currentIndex >= totalNotes;
 
@@ -115,9 +142,19 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
     [flashKeycap, stopDemo]
   );
 
-  // 监听物理键盘：优先读取 e.code 兼容中文输入法，严格过滤 e.repeat 与组合键
+  // 监听物理键盘：优先读取 e.code 兼容中文输入法，严格过滤 e.repeat、组合键与输入框焦点
   useEffect(() => {
+    const isEditableElement = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || el.isContentEditable;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+        return;
+      }
+
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) {
         return;
       }
@@ -148,6 +185,106 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
       }
     };
   }, [stopDemo]);
+
+  const loadGeneratedSong = useCallback(
+    (nextSong: PianoSong, infoText: string) => {
+      stopDemo();
+      setCustomSong(nextSong);
+      setSelectedSongId(nextSong.id);
+      songRef.current = nextSong;
+      currentIndexRef.current = 0;
+      setCurrentIndex(0);
+      setLastPlayedLabel("READY");
+      setScoreFeedback({ type: "info", text: infoText });
+      // 载入新谱后主动失焦，用户可立刻按物理键盘开始跟弹
+      inputRef.current?.blur();
+    },
+    [stopDemo]
+  );
+
+  const handleGenerateScore = useCallback(async () => {
+    if (isComposingScore) return;
+
+    const trimmed = scoreInput.trim();
+    if (!trimmed) {
+      setScoreFeedback({
+        type: "error",
+        text: "请先粘贴简谱（如 1 1 5 5 6 6 5）或描述想弹的风格/心情。",
+      });
+      return;
+    }
+
+    // 1. 纯前端零延迟简谱分流（0 Token）
+    if (isJianpuInput(trimmed)) {
+      const parsed = parseJianpuToSong(trimmed);
+      if (!parsed.ok) {
+        setScoreFeedback({ type: "error", text: parsed.error });
+        return;
+      }
+      const infoText = parsed.truncated
+        ? `已解析自由简谱（原 ${parsed.rawNoteCount} 音，已截取前 ${parsed.song.notes.length} 音），直接按键即可跟弹。`
+        : `已解析自由简谱（共 ${parsed.song.notes.length} 音），直接按键即可跟弹。`;
+      loadGeneratedSong(parsed.song, infoText);
+      return;
+    }
+
+    // 2. 自然语言 AI 定制教学谱
+    if (
+      trimmed.length < AI_PROMPT_MIN_LENGTH ||
+      trimmed.length > AI_PROMPT_MAX_LENGTH
+    ) {
+      setScoreFeedback({
+        type: "error",
+        text: `请用 ${AI_PROMPT_MIN_LENGTH}~${AI_PROMPT_MAX_LENGTH} 字描述想弹的风格或心情，或粘贴标准简谱。`,
+      });
+      return;
+    }
+
+    setIsComposingScore(true);
+    setScoreFeedback(null);
+
+    try {
+      const res = await fetch("/api/compose-score", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: trimmed }),
+      });
+
+      const data = (await res.json().catch(() => null)) as {
+        song?: PianoSong;
+        isFallback?: boolean;
+        error?: string;
+      } | null;
+
+      if (!res.ok) {
+        setScoreFeedback({
+          type: "error",
+          text: data?.error ?? "谱曲服务暂时不可用，请稍后重试或直接粘贴简谱。",
+        });
+        return;
+      }
+
+      if (!data?.song || !Array.isArray(data.song.notes) || data.song.notes.length === 0) {
+        setScoreFeedback({
+          type: "error",
+          text: "未获取到有效乐谱，请稍后重试。",
+        });
+        return;
+      }
+
+      const infoText = data.isFallback
+        ? `已为你载入兜底慢板《${data.song.title}》（${data.song.notes.length} 音），直接按键开始跟弹。`
+        : `AI 已定制《${data.song.title}》（${data.song.notes.length} 音），直接按键开始跟弹。`;
+      loadGeneratedSong(data.song, infoText);
+    } catch {
+      setScoreFeedback({
+        type: "error",
+        text: "网络连接波动，暂时无法生成 AI 琴谱，你仍可直接粘贴简谱跟弹。",
+      });
+    } finally {
+      setIsComposingScore(false);
+    }
+  }, [isComposingScore, loadGeneratedSong, scoreInput]);
 
   const handleSelectSong = (songId: string) => {
     stopDemo();
@@ -244,14 +381,86 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
 
   return (
     <div className="flex w-full max-w-3xl flex-col items-center gap-5">
-      {/* 1. 精选曲库切换胶囊 */}
+      {/* 0. 顶部极简自由简谱 / AI 定制乐谱输入框 */}
+      <div className="flex w-full max-w-2xl flex-col gap-1.5">
+        <div className="flex w-full items-center gap-2 rounded-full border border-[var(--border-copper)] bg-[var(--bg-elevated)]/78 px-3.5 py-1.5 transition-colors duration-200 focus-within:border-[var(--accent-primary)]/65">
+          <input
+            ref={inputRef}
+            type="text"
+            value={scoreInput}
+            maxLength={240}
+            disabled={isComposingScore}
+            onChange={(e) => {
+              setScoreInput(e.target.value);
+              if (scoreFeedback) setScoreFeedback(null);
+            }}
+            onCompositionStart={() => {
+              isImeComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isImeComposingRef.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                if (
+                  isImeComposingRef.current ||
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                void handleGenerateScore();
+              }
+            }}
+            placeholder="粘贴简谱（如 1 1 5 5 6 6 5）或描述想弹的风格/心情..."
+            aria-label="粘贴简谱或描述想弹的风格与心情"
+            className="min-w-0 flex-1 bg-transparent text-xs tracking-wide text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none sm:text-[13px]"
+          />
+
+          <button
+            type="button"
+            disabled={isComposingScore || !scoreInput.trim()}
+            onClick={() => void handleGenerateScore()}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--accent-primary)]/55 bg-[var(--bg-surface)] px-3 py-1 text-xs tracking-wider text-[var(--text-primary)] transition-colors duration-200 hover:border-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {isComposingScore ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin text-[var(--accent-primary)]" />
+                <span>谱曲中</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+                <span>生成琴谱</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {scoreFeedback ? (
+          <p
+            role={scoreFeedback.type === "error" ? "alert" : "status"}
+            className={`px-3 text-center text-[11px] tracking-wide ${
+              scoreFeedback.type === "error"
+                ? "text-[var(--accent-terracotta)]"
+                : "text-[var(--text-secondary)]"
+            }`}
+          >
+            {scoreFeedback.text}
+          </p>
+        ) : null}
+      </div>
+
+      {/* 1. 精选曲库（含当前定制谱）切换胶囊 */}
       <div
         role="tablist"
         aria-label="精选曲目切换"
         className="flex flex-wrap items-center justify-center gap-1.5"
       >
-        {PIANO_SONGS.map((item) => {
+        {allSongs.map((item) => {
           const isSelected = item.id === song.id;
+          const isCustom = customSong !== null && item.id === customSong.id;
           return (
             <button
               key={item.id}
@@ -259,13 +468,19 @@ export function PianoRoom({ onNoteVisual }: PianoRoomProps) {
               role="tab"
               aria-selected={isSelected}
               onClick={() => handleSelectSong(item.id)}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-xs tracking-wider transition-colors duration-200 ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs tracking-wider transition-colors duration-200 ${
                 isSelected
                   ? "border-[var(--accent-primary)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)]"
                   : "border-[var(--border-copper)] bg-[var(--bg-elevated)]/65 text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/35 hover:text-[var(--text-primary)]"
               }`}
             >
-              {item.title}
+              {isCustom ? (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]"
+                />
+              ) : null}
+              <span>{item.title}</span>
             </button>
           );
         })}
