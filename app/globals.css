@@ -174,3 +174,20 @@ body {
 .vinyl-modal-enter {
   animation: vinyl-modal-rise 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* 硬件音符键帽条：敲键瞬时亮起暖光并平滑衰减，克制复古无霓虹感 */
+@keyframes hardware-keycap-decay {
+  0% {
+    opacity: 0.95;
+  }
+  20% {
+    opacity: 0.76;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.hardware-keycap-flash {
+  animation: hardware-keycap-decay 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

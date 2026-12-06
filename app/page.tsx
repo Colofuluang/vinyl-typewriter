@@ -1,12 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Disc3, Volume2, VolumeX, Waves } from "lucide-react";
-import { audioEngine, type ThemeId } from "@/lib/audioEngine";
+import { Disc3, Sparkles, Volume2, VolumeX, Waves } from "lucide-react";
+import {
+  audioEngine,
+  PENTATONIC_NOTE_NAMES,
+  type ThemeId,
+} from "@/lib/audioEngine";
 import {
   VinylGlowCanvas,
   type VinylGlowCanvasHandle,
 } from "@/components/VinylGlowCanvas";
+import { AnalogOscilloscope } from "@/components/AnalogOscilloscope";
 import { VinylCardModal } from "@/components/VinylCardModal";
 import type { VinylRecord } from "@/lib/vinylTypes";
 
@@ -30,6 +35,23 @@ const THEMES: { id: ThemeId; label: string; ambientHint: string }[] = [
   { id: "tape", label: "午后磁带", ambientHint: "磁带沙沙声" },
 ];
 
+const DEFAULT_PLACEHOLDER = "写下此刻的想法，每个按键都是一粒音符...";
+
+const INSPIRATION_PROMPTS = [
+  "今晚有什么事，让你忽然安静了下来？",
+  "如果此刻可以给过去的自己寄一张唱片，你想写哪一句？",
+  "今天最轻盈的一个瞬间，发生在几点？",
+  "有哪些没说出口的话，适合留给今晚的夜色？",
+  "此时此刻，窗外的声音听起来像什么心情？",
+  "最近一次觉得「这样就很好」是什么时候？",
+  "如果把这一天剪成一段三十秒的胶片，你会留下哪一帧？",
+  "有没有一首歌，让你突然想起某年的夜晚？",
+  "今天最想对自己说的一句宽慰是什么？",
+  "此刻心里最想轻轻放下的一件小事是什么？",
+  "如果明天醒来有一小时只属于你，你想用来做什么？",
+  "写下今晚脑海里反复响起的一个词，然后顺着它往下写。",
+] as const;
+
 const MAX_CHARS = 300;
 const MIN_CHARS = 5;
 const PAUSE_THRESHOLD_MS = 2000;
@@ -43,9 +65,17 @@ export default function HomePage() {
   const [pressError, setPressError] = useState<string | null>(null);
   const [pressedRecord, setPressedRecord] = useState<VinylRecord | null>(null);
   const [pressedSeedText, setPressedSeedText] = useState<string>("");
+  const [promptIndex, setPromptIndex] = useState<number>(-1);
+  const [scopeActivity, setScopeActivity] = useState<number>(0);
+  const [notePulses, setNotePulses] = useState<number[]>(() =>
+    Array.from({ length: PENTATONIC_NOTE_NAMES.length }, () => 0)
+  );
+  const [lastVoiceLabel, setLastVoiceLabel] = useState<string>("READY");
+  const [voiceActive, setVoiceActive] = useState<boolean>(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasRef = useRef<VinylGlowCanvasHandle>(null);
+  const voiceTimerRef = useRef<number | null>(null);
 
   // 中文输入法（IME）组词状态，避免拼音选词回车误触提交
   const isComposingRef = useRef(false);
@@ -71,6 +101,7 @@ export default function HomePage() {
 
     const handleFirstInteraction = () => {
       audioEngine.unlock();
+      setScopeActivity((prev) => prev + 1);
     };
 
     window.addEventListener("pointerdown", handleFirstInteraction, {
@@ -85,6 +116,9 @@ export default function HomePage() {
     return () => {
       window.removeEventListener("pointerdown", handleFirstInteraction);
       window.removeEventListener("keydown", handleFirstInteraction);
+      if (voiceTimerRef.current !== null) {
+        window.clearTimeout(voiceTimerRef.current);
+      }
       audioEngine.disposeAmbient();
     };
   }, []);
@@ -295,17 +329,43 @@ export default function HomePage() {
 
     if (soundResult) {
       canvasRef.current?.triggerRing(soundResult);
+      setScopeActivity((prev) => prev + 1);
+      setLastVoiceLabel(soundResult.label);
+      setVoiceActive(true);
+      if (voiceTimerRef.current !== null) {
+        window.clearTimeout(voiceTimerRef.current);
+      }
+      voiceTimerRef.current = window.setTimeout(() => {
+        setVoiceActive(false);
+        voiceTimerRef.current = null;
+      }, 720);
+
+      if (typeof soundResult.noteIndex === "number") {
+        const hitIndex = soundResult.noteIndex;
+        setNotePulses((prev) => {
+          const next = [...prev];
+          next[hitIndex] = (next[hitIndex] ?? 0) + 1;
+          return next;
+        });
+      }
     }
+  };
+
+  const handleCyclePrompt = () => {
+    setPromptIndex((prev) => (prev + 1) % INSPIRATION_PROMPTS.length);
+    textareaRef.current?.focus();
   };
 
   const handleSelectTheme = (themeId: ThemeId) => {
     audioEngine.unlock();
     setActiveTheme(themeId);
+    setScopeActivity((prev) => prev + 1);
   };
 
   const handleToggleAmbient = () => {
     audioEngine.unlock();
     setAmbientEnabled((prev) => !prev);
+    setScopeActivity((prev) => prev + 1);
   };
 
   const handleToggleMute = () => {
@@ -314,6 +374,7 @@ export default function HomePage() {
       audioEngine.setMuted(next);
       return next;
     });
+    setScopeActivity((prev) => prev + 1);
   };
 
   const currentThemeMeta =
@@ -418,7 +479,7 @@ export default function HomePage() {
 
       {/* 中央透明极简文本输入画布 */}
       <main className="relative z-20 flex flex-1 flex-col items-center justify-center px-6 sm:px-10">
-        <div className="w-full max-w-2xl">
+        <div className="flex w-full max-w-2xl flex-col items-center">
           <textarea
             ref={textareaRef}
             value={text}
@@ -426,17 +487,80 @@ export default function HomePage() {
             onKeyDown={handleKeyDown}
             onCompositionStart={handleCompositionStart}
             onCompositionEnd={handleCompositionEnd}
-            rows={6}
+            rows={5}
             spellCheck={false}
-            placeholder="写下此刻的想法，每个按键都是一粒音符..."
+            placeholder={
+              promptIndex >= 0
+                ? INSPIRATION_PROMPTS[promptIndex]
+                : DEFAULT_PLACEHOLDER
+            }
             aria-label="心情输入区"
             className="typewriter-textarea w-full resize-none bg-transparent text-center font-serif text-xl leading-loose tracking-wide text-[var(--text-primary)] caret-[var(--accent-primary)] outline-none placeholder:text-[var(--text-muted)]/85 sm:text-2xl sm:leading-[2.1]"
           />
+
+          {/* 深夜灵感签：轻量轮换 placeholder，打破空白页冷启动 */}
+          <button
+            type="button"
+            onClick={handleCyclePrompt}
+            className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-copper)]/75 bg-[var(--bg-elevated)]/55 px-3 py-1 text-xs tracking-wider text-[var(--text-muted)] transition-colors duration-200 hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-secondary)]"
+          >
+            <Sparkles className="h-3 w-3 text-[var(--accent-primary)]/75" />
+            <span>换一句灵感</span>
+          </button>
         </div>
       </main>
 
-      {/* 底部压制黑胶操作区、错误提示与极简联调预览 */}
-      <footer className="relative z-20 flex flex-col items-center gap-3.5 px-6 pb-9 sm:pb-11">
+      {/* 底部硬件仪表区（模拟示波器 + 音符键帽条）与压制黑胶操作区 */}
+      <footer className="relative z-20 flex flex-col items-center gap-3.5 px-6 pb-8 sm:pb-10">
+        <section
+          aria-label="复古模拟示波器与音符仪表"
+          className="mb-1 flex w-full max-w-lg flex-col gap-2 select-none"
+        >
+          <AnalogOscilloscope
+            theme={activeTheme}
+            isMuted={isMuted}
+            activitySignal={scopeActivity}
+          />
+
+          {/* 10 格五声音阶微光键帽条 + 当前触发音名/打击乐读数 */}
+          <div className="flex items-center gap-3 px-0.5">
+            <div
+              aria-label="五声音阶触发指示条"
+              className="grid flex-1 grid-cols-10 gap-1.5"
+            >
+              {PENTATONIC_NOTE_NAMES.map((noteName, index) => {
+                const pulse = notePulses[index] ?? 0;
+                return (
+                  <div
+                    key={noteName}
+                    title={noteName}
+                    className="relative h-2 overflow-hidden rounded-[3px] border border-[var(--border-copper)]/85 bg-[var(--bg-elevated)]/85 transition-colors duration-300"
+                  >
+                    {pulse > 0 && (
+                      <span
+                        key={pulse}
+                        aria-hidden="true"
+                        className="hardware-keycap-flash absolute inset-0 rounded-[2px] bg-[var(--accent-primary)]"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              aria-live="polite"
+              className={`w-[4.5rem] shrink-0 text-right font-mono text-[11px] tracking-[0.14em] uppercase transition-colors duration-300 ${
+                voiceActive
+                  ? "text-[var(--accent-primary)]"
+                  : "text-[var(--text-muted)]/85"
+              }`}
+            >
+              {lastVoiceLabel}
+            </div>
+          </div>
+        </section>
+
         <button
           type="button"
           disabled={!canPress || isPressing}

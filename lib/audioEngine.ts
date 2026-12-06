@@ -33,6 +33,10 @@ export interface KeySoundResult {
   /** 相对音高比例 (0 = 最低音偏暖橙, 1 = 最高音偏奶油白) */
   pitchRatio: number;
   frequency?: number;
+  /** 若为五声音阶音符，对应 0 ~ 9 格索引 */
+  noteIndex?: number;
+  /** 硬件仪表盘显示的音名或打击乐标识（如 D4、F#4、KICK、SCRATCH、CHIME、SHAKER） */
+  label: string;
 }
 
 interface LetterKeyLayout {
@@ -351,6 +355,19 @@ const PENTATONIC_FREQS = [
   493.88, // B4
 ] as const;
 
+export const PENTATONIC_NOTE_NAMES = [
+  "D3",
+  "E3",
+  "F#3",
+  "A3",
+  "B3",
+  "D4",
+  "E4",
+  "F#4",
+  "A4",
+  "B4",
+] as const;
+
 /**
  * 基于物理键位 e.code (KeyA ~ KeyZ) 的 QWERTY 横向分区映射
  * 优先使用物理键位，避免 macOS 中文拼音输入法下 e.key === "Process" 导致无声
@@ -447,6 +464,8 @@ class VinylAudioEngine {
   private voiceBus: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private waveformBuffer: Float32Array<ArrayBuffer> | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private crackleBuffer: AudioBuffer | null = null;
@@ -496,20 +515,56 @@ class VinylAudioEngine {
     const masterGain = ctx.createGain();
     masterGain.gain.value = this.muted ? 0 : this.masterVolume;
 
+    // 5. 低开销实时示波器分析节点（挂载于 masterGain 后，静音与出声波形天然同步）
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.82;
+
     voiceBus.connect(warmthFilter);
     warmthFilter.connect(limiter);
     limiter.connect(masterGain);
-    masterGain.connect(ctx.destination);
+    masterGain.connect(analyser);
+    analyser.connect(ctx.destination);
 
     this.ctx = ctx;
     this.voiceBus = voiceBus;
     this.limiter = limiter;
     this.masterGain = masterGain;
+    this.analyser = analyser;
+    this.waveformBuffer = new Float32Array(analyser.fftSize);
     this.noiseBuffer = this.createNoiseBuffer(ctx, 1.0);
     this.pinkNoiseBuffer = this.createPinkNoiseBuffer(ctx, 4.0);
     this.crackleBuffer = this.createVinylCrackleBuffer(ctx, 4.0);
 
     return ctx;
+  }
+
+  /**
+   * 获取当前主输出时域波形数据（供复古模拟示波器低开销读取）
+   * 未解锁、静音或上下文未运行时返回 null，让示波器平滑归于细直线
+   */
+  public getWaveformData(
+    target?: Float32Array<ArrayBuffer>
+  ): Float32Array<ArrayBuffer> | null {
+    if (
+      !this.ctx ||
+      !this.analyser ||
+      this.ctx.state !== "running" ||
+      this.muted
+    ) {
+      return null;
+    }
+
+    const size = this.analyser.fftSize;
+    const buffer =
+      target && target.length === size
+        ? target
+        : this.waveformBuffer && this.waveformBuffer.length === size
+          ? this.waveformBuffer
+          : (this.waveformBuffer = new Float32Array(size));
+
+    this.analyser.getFloatTimeDomainData(buffer);
+    return buffer;
   }
 
   /**
@@ -2235,25 +2290,42 @@ class VinylAudioEngine {
         normalizedX: letterLayout.x,
         pitchRatio,
         frequency: freq,
+        noteIndex: letterLayout.noteIndex,
+        label: PENTATONIC_NOTE_NAMES[letterLayout.noteIndex],
       };
     }
 
     // 2. Space -> 柔和低频底鼓
     if (code === "Space" || key === " ") {
       this.playSoftKick();
-      return { type: "kick", normalizedX: 0.5, pitchRatio: 0.12 };
+      return {
+        type: "kick",
+        normalizedX: 0.5,
+        pitchRatio: 0.12,
+        label: "KICK",
+      };
     }
 
     // 3. Backspace -> 轻柔黑胶倒转搓盘声
     if (code === "Backspace" || key === "Backspace") {
       this.playVinylScratch();
-      return { type: "scratch", normalizedX: 0.86, pitchRatio: 0.25 };
+      return {
+        type: "scratch",
+        normalizedX: 0.86,
+        pitchRatio: 0.25,
+        label: "SCRATCH",
+      };
     }
 
     // 4. Enter -> 温暖泛音
     if (code === "Enter" || code === "NumpadEnter" || key === "Enter") {
       this.playHarmonicChime();
-      return { type: "chime", normalizedX: 0.78, pitchRatio: 0.92 };
+      return {
+        type: "chime",
+        normalizedX: 0.78,
+        pitchRatio: 0.92,
+        label: "CHIME",
+      };
     }
 
     // 5. 数字与标点 -> 轻沙锤
@@ -2268,6 +2340,7 @@ class VinylAudioEngine {
         type: "shaker",
         normalizedX,
         pitchRatio: Math.min(1, Math.max(0.25, normalizedX)),
+        label: "SHAKER",
       };
     }
 
