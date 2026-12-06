@@ -8,6 +8,7 @@ import type { VinylRecord } from "@/lib/vinylTypes";
 
 interface VinylCardModalProps {
   record: VinylRecord;
+  seedText?: string;
   onClose: () => void;
 }
 
@@ -56,7 +57,11 @@ function waitNextFrame(): Promise<void> {
   });
 }
 
-export function VinylCardModal({ record, onClose }: VinylCardModalProps) {
+export function VinylCardModal({
+  record,
+  seedText,
+  onClose,
+}: VinylCardModalProps) {
   const [isPlaying, setIsPlaying] = useState(true);
   const [exportStatus, setExportStatus] = useState<ExportStatus>("idle");
 
@@ -68,12 +73,14 @@ export function VinylCardModal({ record, onClose }: VinylCardModalProps) {
 
   const gradientId = useId().replace(/:/g, "");
   const formattedDate = formatTodayDate();
+  const effectiveSeedText =
+    seedText && seedText.trim().length > 0 ? seedText : record.title;
 
   // 打开弹窗时聚焦弹窗容器并自动启动唱片氛围循环，关闭/卸载时平滑淡出并恢复环境底噪
   useEffect(() => {
     isMountedRef.current = true;
     modalRef.current?.focus();
-    audioEngine.startMoodLoop(record.mood_audio);
+    audioEngine.startMoodLoop(record.mood_audio, effectiveSeedText);
 
     return () => {
       isMountedRef.current = false;
@@ -82,7 +89,7 @@ export function VinylCardModal({ record, onClose }: VinylCardModalProps) {
         window.clearTimeout(statusTimerRef.current);
       }
     };
-  }, [record]);
+  }, [record, effectiveSeedText]);
 
   // 支持按 Esc 关闭弹窗，且拦截按键避免穿透到底层输入框
   useEffect(() => {
@@ -118,7 +125,7 @@ export function VinylCardModal({ record, onClose }: VinylCardModalProps) {
       audioEngine.stopMoodLoop(0.32, false);
     } else {
       setIsPlaying(true);
-      audioEngine.startMoodLoop(record.mood_audio);
+      audioEngine.startMoodLoop(record.mood_audio, effectiveSeedText);
     }
   };
 

@@ -51,9 +51,42 @@ interface AmbientGraph {
   nodes: AudioNode[];
 }
 
+interface MidiChordVoicing {
+  /** 低音根音 MIDI 编号 */
+  bass: number;
+  /** 四声部七/九和弦音 MIDI 编号 */
+  notes: readonly [number, number, number, number];
+}
+
+interface LoFiProgression {
+  /** 当前和弦进行的调性根音 MIDI（位于 C4~G4 舒适音区，主旋律严格以此为基准并同步移调） */
+  tonicMidi: number;
+  bars: readonly [
+    MidiChordVoicing,
+    MidiChordVoicing,
+    MidiChordVoicing,
+    MidiChordVoicing,
+  ];
+}
+
+interface MotifNote {
+  beatOffset: number;
+  midi: number;
+  durationBeats: number;
+  velocity: number;
+}
+
+interface MoodLoopPlan {
+  progression: LoFiProgression;
+  transposeSemitones: number;
+  motifBars: readonly [MotifNote[], MotifNote[], MotifNote[], MotifNote[]];
+}
+
 interface MoodLoopSession {
   id: number;
   mood: VinylMoodAudio;
+  plan: MoodLoopPlan;
+  rng: () => number;
   busGain: GainNode;
   timerId: number | null;
   nextBarTime: number;
@@ -62,36 +95,244 @@ interface MoodLoopSession {
   textureNodes: AudioNode[];
 }
 
-interface ChordVoicing {
-  bass: number;
-  notes: readonly number[];
+/**
+ * 32 位 FNV-1a 确定性字符串哈希：保证同张唱片重播一致，不同文本截然不同
+ */
+function fnv1aHash(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 /**
- * 温暖克制的 Lo-Fi 四和弦循环进行（major / minor）
+ * Mulberry32 确定性伪随机数生成器（返回 [0, 1)）
  */
-const LOFI_CHORD_PROGRESSIONS: Record<VinylScale, readonly ChordVoicing[]> = {
+function createMulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function midiToFreq(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+const PENTATONIC_SCALE_INTERVALS: Record<VinylScale, readonly number[]> = {
+  major: [0, 2, 4, 7, 9, 12, 14],
+  minor: [0, 3, 5, 7, 10, 12, 15],
+};
+
+/**
+ * 8 套不同调性色彩的温暖 Lo-Fi 七/九和弦进行（major / minor 各 4 套）
+ * 均使用 MIDI 编号存储，便于与主旋律严格同步 ±2 半音柔移调
+ */
+const LOFI_CHORD_PROGRESSIONS: Record<VinylScale, readonly LoFiProgression[]> = {
   minor: [
-    // Dm9
-    { bass: 73.42, notes: [174.61, 220.0, 261.63, 329.63] },
-    // Gm7
-    { bass: 98.0, notes: [174.61, 233.08, 293.66, 349.23] },
-    // Bbmaj7
-    { bass: 116.54, notes: [174.61, 220.0, 293.66, 349.23] },
-    // Am7
-    { bass: 110.0, notes: [164.81, 196.0, 261.63, 329.63] },
+    // 1. D minor (i9 - iv7 - bVImaj7 - v7)：深夜电台经典
+    {
+      tonicMidi: 62,
+      bars: [
+        { bass: 38, notes: [53, 57, 60, 64] }, // Dm9
+        { bass: 43, notes: [53, 58, 62, 65] }, // Gm7
+        { bass: 46, notes: [53, 57, 62, 65] }, // Bbmaj7
+        { bass: 45, notes: [52, 55, 60, 64] }, // Am7
+      ],
+    },
+    // 2. C minor (i9 - bVImaj7 - iv9 - bVII9)：细雨窗台忧郁
+    {
+      tonicMidi: 60,
+      bars: [
+        { bass: 36, notes: [51, 55, 58, 62] }, // Cm9
+        { bass: 44, notes: [51, 55, 60, 63] }, // Abmaj7
+        { bass: 41, notes: [51, 55, 56, 60] }, // Fm9
+        { bass: 46, notes: [53, 56, 60, 62] }, // Bb9
+      ],
+    },
+    // 3. E minor (i9 - bIIImaj9 - iv9 - bVImaj9)：漂浮夜色温暖
+    {
+      tonicMidi: 64,
+      bars: [
+        { bass: 40, notes: [55, 59, 62, 66] }, // Em9
+        { bass: 43, notes: [54, 57, 59, 62] }, // Gmaj9
+        { bass: 45, notes: [55, 59, 60, 64] }, // Am9
+        { bass: 48, notes: [55, 59, 62, 64] }, // Cmaj9
+      ],
+    },
+    // 4. F minor (i9 - bVII6/9 - bVImaj9 - v7)：胶片怀旧微醺
+    {
+      tonicMidi: 65,
+      bars: [
+        { bass: 41, notes: [56, 60, 63, 67] }, // Fm9
+        { bass: 39, notes: [55, 58, 60, 65] }, // Eb6/9
+        { bass: 37, notes: [53, 56, 60, 63] }, // Dbmaj9
+        { bass: 48, notes: [55, 58, 60, 63] }, // Cm7
+      ],
+    },
   ],
   major: [
-    // Dmaj9
-    { bass: 73.42, notes: [185.0, 220.0, 277.18, 329.63] },
-    // Bm7
-    { bass: 123.47, notes: [185.0, 220.0, 293.66, 369.99] },
-    // Gmaj7
-    { bass: 98.0, notes: [185.0, 246.94, 293.66, 392.0] },
-    // A6/9
-    { bass: 110.0, notes: [164.81, 185.0, 246.94, 277.18] },
+    // 1. D major (Imaj9 - vi7 - IVmaj7 - V6/9)：暖阳午后经典
+    {
+      tonicMidi: 62,
+      bars: [
+        { bass: 38, notes: [54, 57, 61, 64] }, // Dmaj9
+        { bass: 47, notes: [54, 57, 62, 66] }, // Bm7
+        { bass: 43, notes: [54, 59, 62, 67] }, // Gmaj7
+        { bass: 45, notes: [52, 54, 59, 61] }, // A6/9
+      ],
+    },
+    // 2. F major (IVmaj9 - iii7 - ii9 - Imaj9)：日系 City-Lo-Fi 暖甜
+    {
+      tonicMidi: 65,
+      bars: [
+        { bass: 46, notes: [53, 57, 60, 62] }, // Bbmaj9
+        { bass: 45, notes: [52, 55, 60, 64] }, // Am7
+        { bass: 43, notes: [53, 57, 58, 62] }, // Gm9
+        { bass: 41, notes: [52, 55, 57, 60] }, // Fmaj9
+      ],
+    },
+    // 3. C major (Imaj9 - vi9 - ii9 - V9sus4)：咖啡馆午后爵士
+    {
+      tonicMidi: 60,
+      bars: [
+        { bass: 36, notes: [52, 55, 59, 62] }, // Cmaj9
+        { bass: 45, notes: [52, 55, 59, 60] }, // Am9
+        { bass: 38, notes: [53, 57, 60, 64] }, // Dm9
+        { bass: 43, notes: [53, 57, 60, 62] }, // G9sus4
+      ],
+    },
+    // 4. G major (IVmaj9 - V6/9 - iii7 - vi9)：温柔漫步夕阳
+    {
+      tonicMidi: 67,
+      bars: [
+        { bass: 48, notes: [55, 59, 62, 64] }, // Cmaj9
+        { bass: 38, notes: [54, 57, 59, 64] }, // D6/9
+        { bass: 47, notes: [54, 57, 62, 66] }, // Bm7
+        { bass: 40, notes: [55, 59, 62, 66] }, // Em9
+      ],
+    },
   ],
 };
+
+/**
+ * 按确定性随机种子生成一条留白克制的 4 小节五声音阶轻主旋律
+ * - 严格使用与当前和弦进行相同的 tonicMidi 与 transposeSemitones
+ * - 每小节 3~5 个柔和单音，采用 A-B-A'-C 级进线条，绝不密集吵闹
+ */
+function buildMoodLoopPlan(
+  scale: VinylScale,
+  seedText: string
+): { plan: MoodLoopPlan; playbackRng: () => number } {
+  const seedHash = fnv1aHash(seedText);
+  const rng = createMulberry32(seedHash);
+
+  const progressions = LOFI_CHORD_PROGRESSIONS[scale];
+  const progression = progressions[Math.floor(rng() * progressions.length)];
+  const transposeSemitones = Math.floor(rng() * 5) - 2; // -2 ~ +2 半音柔移调
+
+  const intervals = PENTATONIC_SCALE_INTERVALS[scale];
+  const scaleMidis = intervals.map(
+    (interval) => progression.tonicMidi + interval + transposeSemitones
+  );
+
+  const rhythmTemplates: readonly (readonly number[])[] = [
+    [0, 1.5, 2.5],
+    [0.5, 1.5, 3],
+    [0, 1, 2.5, 3.5],
+    [0.5, 1.5, 2.5, 3.5],
+    [0, 1.5, 2, 3],
+    [0, 0.5, 2, 3],
+    [0, 1, 2, 2.5, 3.5],
+    [0.5, 1.5, 2, 3, 3.5],
+  ];
+
+  const startDegrees = [0, 2, 3, 4];
+  let currentDegree = startDegrees[Math.floor(rng() * startDegrees.length)];
+  const bar0StartDegree = currentDegree;
+
+  const motifBars: MotifNote[][] = [];
+
+  for (let bar = 0; bar < 4; bar++) {
+    // 第 4 小节更留白（3~4 音），前 3 小节 3~5 音
+    const candidateTemplates =
+      bar === 3
+        ? rhythmTemplates.filter((tpl) => tpl.length <= 4)
+        : rhythmTemplates;
+    const slots =
+      candidateTemplates[Math.floor(rng() * candidateTemplates.length)];
+
+    // 第 3 小节略微呼应第 1 小节的起始轮廓（A - B - A' - C）
+    if (bar === 2 && rng() < 0.7) {
+      currentDegree = bar0StartDegree;
+    }
+
+    const barNotes: MotifNote[] = [];
+    for (let i = 0; i < slots.length; i++) {
+      const beatOffset = slots[i];
+      const nextBeat = i + 1 < slots.length ? slots[i + 1] : 4.0;
+      const gap = Math.max(0.5, nextBeat - beatOffset);
+
+      if (i > 0 || bar > 0) {
+        const stepRoll = rng();
+        const step =
+          stepRoll < 0.24
+            ? -2
+            : stepRoll < 0.5
+              ? -1
+              : stepRoll < 0.62
+                ? 0
+                : stepRoll < 0.88
+                  ? 1
+                  : 2;
+        currentDegree = Math.max(
+          0,
+          Math.min(scaleMidis.length - 1, currentDegree + step)
+        );
+      }
+
+      // 第 4 小节尾音轻柔向主音或三音/五音回归，形成自然乐句呼吸
+      if (bar === 3 && i === slots.length - 1) {
+        const resolvePool = [0, 2, 3];
+        currentDegree = resolvePool[Math.floor(rng() * resolvePool.length)];
+      }
+
+      const durationBeats = Math.min(
+        1.8,
+        Math.max(0.65, gap * (0.85 + rng() * 0.28))
+      );
+      const velocity = 0.78 + rng() * 0.2;
+
+      barNotes.push({
+        beatOffset,
+        midi: scaleMidis[currentDegree],
+        durationBeats,
+        velocity,
+      });
+    }
+
+    motifBars.push(barNotes);
+  }
+
+  return {
+    plan: {
+      progression,
+      transposeSemitones,
+      motifBars: motifBars as [
+        MotifNote[],
+        MotifNote[],
+        MotifNote[],
+        MotifNote[],
+      ],
+    },
+    playbackRng: createMulberry32(seedHash ^ 0x9e3779b9),
+  };
+}
 
 /**
  * 跨两个八度的 D 大调五声音阶 (D3 ~ B4，共 10 个音)
@@ -682,10 +923,12 @@ class VinylAudioEngine {
   }
 
   /**
-   * 启动黑胶唱片 Lo-Fi 四和弦氛围循环伴奏
-   * 自动平滑衔接打字机环境底噪（避免两层底噪叠加过吵），并受主静音开关与限制器控制
+   * 启动黑胶唱片 Lo-Fi 千人千曲氛围循环伴奏
+   * - 基于 seedText (FNV-1a + Mulberry32) 确定性选择和弦进行、±2 半音柔移调与 4 小节五声音阶轻主旋律
+   * - 按 vinyl / rain / tape 三种模式呈现截然不同的编曲织体
+   * - 自动平滑衔接打字机环境底噪，并统一经由 limiter 与 masterGain 防爆音静音控制
    */
-  public startMoodLoop(mood: VinylMoodAudio): void {
+  public startMoodLoop(mood: VinylMoodAudio, seedText?: string): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.limiter) return;
 
@@ -702,16 +945,30 @@ class VinylAudioEngine {
     busGain.gain.setValueAtTime(0.0001, ctx.currentTime);
     busGain.connect(this.limiter);
 
+    const normalizedMood: VinylMoodAudio = {
+      bpm: Math.min(90, Math.max(65, Math.round(mood.bpm || 74))),
+      scale: mood.scale === "major" ? "major" : "minor",
+      texture:
+        mood.texture === "rain" || mood.texture === "tape"
+          ? mood.texture
+          : "vinyl",
+    };
+
+    const normalizedSeed =
+      seedText && seedText.trim().length > 0
+        ? `${normalizedMood.scale}:${normalizedMood.texture}:${seedText.trim()}`
+        : `${normalizedMood.scale}:${normalizedMood.texture}:${normalizedMood.bpm}`;
+
+    const { plan, playbackRng } = buildMoodLoopPlan(
+      normalizedMood.scale,
+      normalizedSeed
+    );
+
     const session: MoodLoopSession = {
       id: ++this.moodLoopSeq,
-      mood: {
-        bpm: Math.min(90, Math.max(65, Math.round(mood.bpm || 74))),
-        scale: mood.scale === "major" ? "major" : "minor",
-        texture:
-          mood.texture === "rain" || mood.texture === "tape"
-            ? mood.texture
-            : "vinyl",
-      },
+      mood: normalizedMood,
+      plan,
+      rng: playbackRng,
       busGain,
       timerId: null,
       nextBarTime: 0,
@@ -866,8 +1123,8 @@ class VinylAudioEngine {
       bp.connect(crackleGain);
       crackleGain.connect(session.busGain);
 
-      baseNoise.start(now, Math.random() * 2);
-      crackle.start(now, Math.random() * 2);
+      baseNoise.start(now, session.rng() * 2);
+      crackle.start(now, session.rng() * 2);
 
       session.textureSources.push(baseNoise, crackle);
       session.textureNodes.push(lp, baseGain, bp, crackleGain);
@@ -882,20 +1139,54 @@ class VinylAudioEngine {
 
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.setValueAtTime(840, now);
+      lp.frequency.setValueAtTime(860, now);
 
       const rainGain = ctx.createGain();
-      rainGain.gain.setValueAtTime(0.024, now);
+      rainGain.gain.setValueAtTime(0.025, now);
 
       rain.connect(hp);
       hp.connect(lp);
       lp.connect(rainGain);
       rainGain.connect(session.busGain);
 
-      rain.start(now, Math.random() * 2);
+      const mist = ctx.createBufferSource();
+      mist.buffer = this.pinkNoiseBuffer;
+      mist.loop = true;
 
-      session.textureSources.push(rain);
-      session.textureNodes.push(hp, lp, rainGain);
+      const mistBp = ctx.createBiquadFilter();
+      mistBp.type = "bandpass";
+      mistBp.frequency.setValueAtTime(1320, now);
+      mistBp.Q.setValueAtTime(0.85, now);
+
+      const mistLfo = ctx.createOscillator();
+      mistLfo.type = "sine";
+      mistLfo.frequency.setValueAtTime(0.14, now);
+
+      const mistLfoDepth = ctx.createGain();
+      mistLfoDepth.gain.setValueAtTime(180, now);
+      mistLfo.connect(mistLfoDepth);
+      mistLfoDepth.connect(mistBp.frequency);
+
+      const mistGain = ctx.createGain();
+      mistGain.gain.setValueAtTime(0.008, now);
+
+      mist.connect(mistBp);
+      mistBp.connect(mistGain);
+      mistGain.connect(session.busGain);
+
+      rain.start(now, session.rng() * 2);
+      mist.start(now, session.rng() * 2);
+      mistLfo.start(now);
+
+      session.textureSources.push(rain, mist, mistLfo);
+      session.textureNodes.push(
+        hp,
+        lp,
+        rainGain,
+        mistBp,
+        mistLfoDepth,
+        mistGain
+      );
     } else {
       const hiss = ctx.createBufferSource();
       hiss.buffer = this.pinkNoiseBuffer;
@@ -907,7 +1198,7 @@ class VinylAudioEngine {
 
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
-      lp.frequency.setValueAtTime(1650, now);
+      lp.frequency.setValueAtTime(1680, now);
 
       const hissGain = ctx.createGain();
       hissGain.gain.setValueAtTime(0.014, now);
@@ -917,10 +1208,27 @@ class VinylAudioEngine {
       lp.connect(hissGain);
       hissGain.connect(session.busGain);
 
-      hiss.start(now, Math.random() * 2);
+      const motor = ctx.createBufferSource();
+      motor.buffer = this.pinkNoiseBuffer;
+      motor.loop = true;
 
-      session.textureSources.push(hiss);
-      session.textureNodes.push(hp, lp, hissGain);
+      const motorBp = ctx.createBiquadFilter();
+      motorBp.type = "bandpass";
+      motorBp.frequency.setValueAtTime(155, now);
+      motorBp.Q.setValueAtTime(2.1, now);
+
+      const motorGain = ctx.createGain();
+      motorGain.gain.setValueAtTime(0.009, now);
+
+      motor.connect(motorBp);
+      motorBp.connect(motorGain);
+      motorGain.connect(session.busGain);
+
+      hiss.start(now, session.rng() * 2);
+      motor.start(now, session.rng() * 2);
+
+      session.textureSources.push(hiss, motor);
+      session.textureNodes.push(hp, lp, hissGain, motorBp, motorGain);
     }
   }
 
@@ -938,87 +1246,320 @@ class VinylAudioEngine {
 
     const beatSec = 60 / session.mood.bpm;
     const barSec = beatSec * 4;
-    const progression = LOFI_CHORD_PROGRESSIONS[session.mood.scale];
-    const chord = progression[session.barIndex % progression.length];
+    const barIdx = session.barIndex % 4;
+    const chord = session.plan.progression.bars[barIdx];
+    const transpose = session.plan.transposeSemitones;
+    const motifNotes = session.plan.motifBars[barIdx];
 
-    // 1. 温暖低音铺底（第 1 拍主低音 + 第 3.5 拍轻柔过渡）
-    this.playMoodBass(session.busGain, chord.bass, barStart, barSec * 0.88, 0.13);
-    this.playMoodBass(
-      session.busGain,
-      chord.bass * 1.5,
-      barStart + beatSec * 2.5,
-      beatSec * 1.3,
-      0.045
-    );
+    const bassFreq = midiToFreq(chord.bass + transpose);
+    const chordFreqs = chord.notes.map((midi) => midiToFreq(midi + transpose));
 
-    // 2. 柔和 Lo-Fi 四声部和弦（带轻微拨弦时间错位，营造电钢琴/毛毡/磁带温暖感）
-    chord.notes.forEach((freq, idx) => {
-      const strumOffset = idx * 0.024 + Math.random() * 0.008;
-      const pan = -0.35 + idx * 0.24;
-      this.playMoodChordNote(
-        session.busGain,
-        freq,
-        barStart + strumOffset,
-        barSec * 0.94,
-        session.mood.texture,
-        pan
+    if (session.mood.texture === "rain") {
+      this.scheduleRainBar(
+        session,
+        barStart,
+        beatSec,
+        barSec,
+        bassFreq,
+        chordFreqs,
+        motifNotes
       );
-    });
+    } else if (session.mood.texture === "tape") {
+      this.scheduleTapeBar(
+        session,
+        barStart,
+        beatSec,
+        barSec,
+        bassFreq,
+        chordFreqs,
+        motifNotes
+      );
+    } else {
+      this.scheduleVinylBar(
+        session,
+        barStart,
+        beatSec,
+        barSec,
+        bassFreq,
+        chordFreqs,
+        motifNotes
+      );
+    }
 
-    // 3. 极轻 Lo-Fi 律动脉冲（第 1 拍与第 3.5 拍软底鼓 + 第 2/4 拍气声轻刷）
-    this.playMoodSoftKick(session.busGain, barStart, 0.11);
-    this.playMoodSoftKick(session.busGain, barStart + beatSec * 2.5, 0.065);
-    this.playMoodBrush(session.busGain, barStart + beatSec, 0.028);
-    this.playMoodBrush(session.busGain, barStart + beatSec * 3, 0.024);
-
-    session.barIndex = (session.barIndex + 1) % progression.length;
+    session.barIndex = (session.barIndex + 1) % 4;
     session.nextBarTime += barSec;
   }
 
-  private playMoodChordNote(
+  /**
+   * vinyl 模式：温暖 Rhodes 电钢琴切分和弦 + 慵懒 Lo-Fi 软底鼓与轻刷 + 电钢琴轻主旋律
+   */
+  private scheduleVinylBar(
+    session: MoodLoopSession,
+    barStart: number,
+    beatSec: number,
+    barSec: number,
+    bassFreq: number,
+    chordFreqs: number[],
+    motifNotes: MotifNote[]
+  ): void {
+    // 1. 温暖低音（第 1 拍主低音 + 第 3.5 拍柔和过渡）
+    this.playMoodBass(session.busGain, bassFreq, barStart, barSec * 0.72, 0.12);
+    this.playMoodBass(
+      session.busGain,
+      bassFreq * 1.5,
+      barStart + beatSec * 2.5,
+      beatSec * 1.35,
+      0.048
+    );
+
+    // 2. Rhodes 切分和弦（第 1 拍主体暖和弦 + 第 3.5 拍轻柔切分呼应）
+    chordFreqs.forEach((freq, idx) => {
+      const strum = idx * 0.02 + session.rng() * 0.006;
+      const pan = -0.34 + idx * 0.22;
+      this.playRhodesChordNote(
+        session.busGain,
+        freq,
+        barStart + strum,
+        beatSec * 2.35,
+        0.048,
+        pan,
+        session.rng()
+      );
+      if (idx >= 1) {
+        this.playRhodesChordNote(
+          session.busGain,
+          freq,
+          barStart + beatSec * 2.5 + idx * 0.015,
+          beatSec * 1.38,
+          0.032,
+          pan,
+          session.rng()
+        );
+      }
+    });
+
+    // 3. 慵懒 Lo-Fi 软底鼓 + 气声轻刷
+    this.playMoodSoftKick(session.busGain, barStart, 0.115);
+    this.playMoodSoftKick(session.busGain, barStart + beatSec * 2.5, 0.068);
+    this.playMoodBrush(
+      session.busGain,
+      barStart + beatSec,
+      0.028,
+      3000,
+      session.rng()
+    );
+    this.playMoodBrush(
+      session.busGain,
+      barStart + beatSec * 3,
+      0.024,
+      3200,
+      session.rng()
+    );
+
+    // 4. 留白克制的 Rhodes 电钢琴轻主旋律（略高于和弦铺底，保持柔和低通）
+    for (const note of motifNotes) {
+      const noteTime = barStart + note.beatOffset * beatSec + 0.012;
+      const noteDur = Math.max(0.35, note.durationBeats * beatSec * 0.96);
+      this.playVinylMelodyNote(
+        session.busGain,
+        midiToFreq(note.midi),
+        noteTime,
+        noteDur,
+        0.094 * note.velocity,
+        0.12
+      );
+    }
+  }
+
+  /**
+   * rain 模式：完全去掉底鼓，毛毡弱音钢琴慢速分解和弦 (Arpeggio) + 稀疏清透高音雨滴泛音主旋律
+   */
+  private scheduleRainBar(
+    session: MoodLoopSession,
+    barStart: number,
+    beatSec: number,
+    barSec: number,
+    bassFreq: number,
+    chordFreqs: number[],
+    motifNotes: MotifNote[]
+  ): void {
+    // 1. 极柔和低音踏板（模拟毛毡钢琴左手延音，无任何鼓点）
+    this.playMoodBass(session.busGain, bassFreq, barStart, barSec * 0.92, 0.088);
+
+    // 2. 毛毡钢琴慢速分解和弦（Arpeggio：4 声部依次缓缓展开 + 后半小节轻柔回声）
+    const arpPattern: readonly { noteIdx: number; beat: number; gain: number }[] = [
+      { noteIdx: 0, beat: 0.0, gain: 0.052 },
+      { noteIdx: 1, beat: 0.5, gain: 0.048 },
+      { noteIdx: 2, beat: 1.0, gain: 0.048 },
+      { noteIdx: 3, beat: 1.5, gain: 0.046 },
+      { noteIdx: 1, beat: 2.25, gain: 0.036 },
+      { noteIdx: 2, beat: 3.0, gain: 0.038 },
+    ];
+
+    for (const step of arpPattern) {
+      const freq = chordFreqs[step.noteIdx];
+      const humanize = session.rng() * 0.014;
+      const pan = -0.32 + step.noteIdx * 0.21;
+      const dur = Math.max(0.9, (4.15 - step.beat) * beatSec * 0.85);
+      this.playFeltArpeggioNote(
+        session.busGain,
+        freq,
+        barStart + step.beat * beatSec + humanize,
+        dur,
+        step.gain,
+        pan
+      );
+    }
+
+    // 3. 稀疏清透的高音雨滴泛音主旋律（升八度并限制上限，柔和低通绝不刺耳）
+    for (const note of motifNotes) {
+      const highMidi = note.midi + 12 <= 88 ? note.midi + 12 : note.midi;
+      const noteTime = barStart + note.beatOffset * beatSec + 0.018;
+      const noteDur = Math.max(0.55, note.durationBeats * beatSec * 1.15);
+      const pan = -0.18 + session.rng() * 0.42;
+      this.playRaindropMelodyNote(
+        session.busGain,
+        midiToFreq(highMidi),
+        noteTime,
+        noteDur,
+        0.088 * note.velocity,
+        pan
+      );
+    }
+  }
+
+  /**
+   * tape 模式：微失谐温暖合成器铺底 + 略轻快的摇摆刷子/沙锤律动 + 带极轻微磁带音高漂移的柔和主旋律
+   */
+  private scheduleTapeBar(
+    session: MoodLoopSession,
+    barStart: number,
+    beatSec: number,
+    barSec: number,
+    bassFreq: number,
+    chordFreqs: number[],
+    motifNotes: MotifNote[]
+  ): void {
+    // 1. 温暖磁带低音（第 1 拍与第 3 拍轻柔推进）
+    this.playMoodBass(session.busGain, bassFreq, barStart, beatSec * 1.9, 0.105);
+    this.playMoodBass(
+      session.busGain,
+      bassFreq,
+      barStart + beatSec * 2.0,
+      beatSec * 1.85,
+      0.072
+    );
+
+    // 2. 微失谐温暖模拟合成器 Pad 铺底（缓慢起音与滤波呼吸）
+    chordFreqs.forEach((freq, idx) => {
+      const pan = -0.38 + idx * 0.25;
+      this.playTapePadChordNote(
+        session.busGain,
+        freq,
+        barStart + idx * 0.018,
+        barSec * 0.96,
+        0.042,
+        pan,
+        session.rng()
+      );
+    });
+
+    // 3. 略轻快的摇摆刷子 / 沙锤律动（62% 摇摆感，无沉重底鼓）
+    const swingRatio = 0.62;
+    for (let beat = 0; beat < 4; beat++) {
+      const onBeatTime = barStart + beat * beatSec;
+      const offBeatTime = barStart + (beat + swingRatio) * beatSec;
+
+      if (beat === 1 || beat === 3) {
+        this.playMoodBrush(
+          session.busGain,
+          onBeatTime,
+          0.032,
+          3400,
+          session.rng()
+        );
+      } else {
+        this.playMoodShaker(
+          session.busGain,
+          onBeatTime,
+          0.016,
+          4400,
+          -0.18,
+          session.rng()
+        );
+      }
+
+      this.playMoodShaker(
+        session.busGain,
+        offBeatTime,
+        beat % 2 === 0 ? 0.022 : 0.018,
+        5100,
+        0.22,
+        session.rng()
+      );
+    }
+
+    // 4. 带极轻微磁带音高漂移 (Wow) 的柔和合成器主旋律
+    for (const note of motifNotes) {
+      const noteTime = barStart + note.beatOffset * beatSec + 0.01;
+      const noteDur = Math.max(0.4, note.durationBeats * beatSec * 1.02);
+      this.playTapeMelodyNote(
+        session.busGain,
+        midiToFreq(note.midi),
+        noteTime,
+        noteDur,
+        0.088 * note.velocity,
+        0.08,
+        session.rng()
+      );
+    }
+  }
+
+  /**
+   * vinyl 和弦音色：温暖 Rhodes 电钢琴
+   */
+  private playRhodesChordNote(
     destination: AudioNode,
     freq: number,
     startTime: number,
     duration: number,
-    texture: VinylTexture,
-    pan: number
+    peakGain: number,
+    pan: number,
+    randVal: number
   ): void {
     if (!this.ctx) return;
     const ctx = this.ctx;
 
-    const drift = texture === "tape" ? (Math.random() - 0.5) * 6 : (Math.random() - 0.5) * 2;
+    const drift = (randVal - 0.5) * 2.2;
     const oscA = ctx.createOscillator();
-    oscA.type = texture === "rain" ? "sine" : "triangle";
+    oscA.type = "sine";
     oscA.frequency.setValueAtTime(freq, startTime);
-    oscA.detune.setValueAtTime(-3 + drift, startTime);
+    oscA.detune.setValueAtTime(-2 + drift, startTime);
 
     const oscB = ctx.createOscillator();
-    oscB.type = "sine";
+    oscB.type = "triangle";
     oscB.frequency.setValueAtTime(freq, startTime);
-    oscB.detune.setValueAtTime(3.2 + drift, startTime);
+    oscB.detune.setValueAtTime(2.6 + drift, startTime);
 
     const gainA = ctx.createGain();
-    gainA.gain.setValueAtTime(texture === "tape" ? 0.42 : 0.34, startTime);
+    gainA.gain.setValueAtTime(0.7, startTime);
 
     const gainB = ctx.createGain();
-    gainB.gain.setValueAtTime(0.66, startTime);
+    gainB.gain.setValueAtTime(0.28, startTime);
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    const startCutoff = texture === "rain" ? 920 : texture === "tape" ? 1040 : 1220;
-    filter.frequency.setValueAtTime(startCutoff, startTime);
-    filter.frequency.exponentialRampToValueAtTime(
-      Math.max(420, startCutoff * 0.52),
-      startTime + duration
-    );
-    filter.Q.setValueAtTime(0.6, startTime);
+    filter.frequency.setValueAtTime(1260, startTime);
+    filter.frequency.exponentialRampToValueAtTime(520, startTime + duration);
+    filter.Q.setValueAtTime(0.65, startTime);
 
     const env = ctx.createGain();
-    const peak = texture === "tape" ? 0.062 : 0.068;
-    const attack = texture === "tape" ? 0.085 : 0.045;
     env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(peak, startTime + attack);
-    env.gain.exponentialRampToValueAtTime(peak * 0.56, startTime + duration * 0.52);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.028);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.52,
+      startTime + duration * 0.45
+    );
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     oscA.connect(gainA);
@@ -1054,6 +1595,446 @@ class VinylAudioEngine {
     };
   }
 
+  /**
+   * vinyl 主旋律音色：温暖清润的 Rhodes 电钢琴单音（柔和低通，略高于和弦铺底）
+   */
+  private playVinylMelodyNote(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    pan: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = "sine";
+    bodyOsc.frequency.setValueAtTime(freq, startTime);
+
+    const warmOsc = ctx.createOscillator();
+    warmOsc.type = "triangle";
+    warmOsc.frequency.setValueAtTime(freq, startTime);
+    warmOsc.detune.setValueAtTime(2.0, startTime);
+
+    const tineOsc = ctx.createOscillator();
+    tineOsc.type = "sine";
+    tineOsc.frequency.setValueAtTime(freq * 2, startTime);
+
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0.76, startTime);
+
+    const warmGain = ctx.createGain();
+    warmGain.gain.setValueAtTime(0.24, startTime);
+
+    const tineGain = ctx.createGain();
+    tineGain.gain.setValueAtTime(0.0001, startTime);
+    tineGain.gain.linearRampToValueAtTime(0.09, startTime + 0.008);
+    tineGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.11);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1720, startTime);
+    filter.frequency.exponentialRampToValueAtTime(860, startTime + duration);
+    filter.Q.setValueAtTime(0.7, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.016);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.48,
+      startTime + duration * 0.42
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    bodyOsc.connect(bodyGain);
+    warmOsc.connect(warmGain);
+    tineOsc.connect(tineGain);
+    bodyGain.connect(filter);
+    warmGain.connect(filter);
+    tineGain.connect(filter);
+    filter.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    const stopAt = startTime + duration + 0.05;
+    bodyOsc.start(startTime);
+    warmOsc.start(startTime);
+    tineOsc.start(startTime);
+    bodyOsc.stop(stopAt);
+    warmOsc.stop(stopAt);
+    tineOsc.stop(startTime + 0.14);
+
+    bodyOsc.onended = () => {
+      bodyOsc.disconnect();
+      warmOsc.disconnect();
+      tineOsc.disconnect();
+      bodyGain.disconnect();
+      warmGain.disconnect();
+      tineGain.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
+   * rain 分解和弦音色：亲密柔和的毛毡弱音钢琴 (Felt Piano)
+   */
+  private playFeltArpeggioNote(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    pan: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = "sine";
+    bodyOsc.frequency.setValueAtTime(freq, startTime);
+
+    const overtoneOsc = ctx.createOscillator();
+    overtoneOsc.type = "sine";
+    overtoneOsc.frequency.setValueAtTime(freq * 2, startTime);
+    overtoneOsc.detune.setValueAtTime(-1.5, startTime);
+
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0.86, startTime);
+
+    const overtoneGain = ctx.createGain();
+    overtoneGain.gain.setValueAtTime(0.0001, startTime);
+    overtoneGain.gain.linearRampToValueAtTime(0.11, startTime + 0.02);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.28);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(980, startTime);
+    filter.frequency.exponentialRampToValueAtTime(460, startTime + duration);
+    filter.Q.setValueAtTime(0.5, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.032);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.46,
+      startTime + duration * 0.45
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    bodyOsc.connect(bodyGain);
+    overtoneOsc.connect(overtoneGain);
+    bodyGain.connect(filter);
+    overtoneGain.connect(filter);
+    filter.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    const stopAt = startTime + duration + 0.06;
+    bodyOsc.start(startTime);
+    overtoneOsc.start(startTime);
+    bodyOsc.stop(stopAt);
+    overtoneOsc.stop(startTime + 0.34);
+
+    bodyOsc.onended = () => {
+      bodyOsc.disconnect();
+      overtoneOsc.disconnect();
+      bodyGain.disconnect();
+      overtoneGain.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
+   * rain 主旋律音色：稀疏清透的高音雨滴泛音（柔和低通，晶莹不刺耳）
+   */
+  private playRaindropMelodyNote(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    pan: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const fundOsc = ctx.createOscillator();
+    fundOsc.type = "sine";
+    fundOsc.frequency.setValueAtTime(freq, startTime);
+
+    const harmonicOsc = ctx.createOscillator();
+    harmonicOsc.type = "sine";
+    harmonicOsc.frequency.setValueAtTime(freq * 2, startTime);
+
+    const fundGain = ctx.createGain();
+    fundGain.gain.setValueAtTime(0.84, startTime);
+
+    const harmonicGain = ctx.createGain();
+    harmonicGain.gain.setValueAtTime(0.0001, startTime);
+    harmonicGain.gain.linearRampToValueAtTime(0.16, startTime + 0.01);
+    harmonicGain.gain.exponentialRampToValueAtTime(
+      0.0001,
+      startTime + Math.min(0.32, duration * 0.45)
+    );
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(2250, startTime);
+    filter.frequency.exponentialRampToValueAtTime(1150, startTime + duration);
+    filter.Q.setValueAtTime(0.55, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.012);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.35,
+      startTime + duration * 0.38
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    fundOsc.connect(fundGain);
+    harmonicOsc.connect(harmonicGain);
+    fundGain.connect(filter);
+    harmonicGain.connect(filter);
+    filter.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    const stopAt = startTime + duration + 0.06;
+    fundOsc.start(startTime);
+    harmonicOsc.start(startTime);
+    fundOsc.stop(stopAt);
+    harmonicOsc.stop(stopAt);
+
+    fundOsc.onended = () => {
+      fundOsc.disconnect();
+      harmonicOsc.disconnect();
+      fundGain.disconnect();
+      harmonicGain.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
+   * tape 和弦铺底：微失谐温暖模拟合成器 Pad
+   */
+  private playTapePadChordNote(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    pan: number,
+    randVal: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const drift = (randVal - 0.5) * 6.5;
+    const oscA = ctx.createOscillator();
+    oscA.type = "triangle";
+    oscA.frequency.setValueAtTime(freq, startTime);
+    oscA.detune.setValueAtTime(-6.5 + drift, startTime);
+
+    const oscB = ctx.createOscillator();
+    oscB.type = "triangle";
+    oscB.frequency.setValueAtTime(freq, startTime);
+    oscB.detune.setValueAtTime(6.8 + drift, startTime);
+
+    const subOsc = ctx.createOscillator();
+    subOsc.type = "sine";
+    subOsc.frequency.setValueAtTime(freq, startTime);
+
+    const gainA = ctx.createGain();
+    gainA.gain.setValueAtTime(0.32, startTime);
+
+    const gainB = ctx.createGain();
+    gainB.gain.setValueAtTime(0.32, startTime);
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.46, startTime);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(680, startTime);
+    filter.frequency.linearRampToValueAtTime(1060, startTime + duration * 0.25);
+    filter.frequency.exponentialRampToValueAtTime(520, startTime + duration);
+    filter.Q.setValueAtTime(0.85, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.13);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.65,
+      startTime + duration * 0.65
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    oscA.connect(gainA);
+    oscB.connect(gainB);
+    subOsc.connect(subGain);
+    gainA.connect(filter);
+    gainB.connect(filter);
+    subGain.connect(filter);
+    filter.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    const stopAt = startTime + duration + 0.06;
+    oscA.start(startTime);
+    oscB.start(startTime);
+    subOsc.start(startTime);
+    oscA.stop(stopAt);
+    oscB.stop(stopAt);
+    subOsc.stop(stopAt);
+
+    oscA.onended = () => {
+      oscA.disconnect();
+      oscB.disconnect();
+      subOsc.disconnect();
+      gainA.disconnect();
+      gainB.disconnect();
+      subGain.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
+   * tape 主旋律音色：带极轻微磁带音高漂移 (Wow LFO) 的柔和合成器主音
+   */
+  private playTapeMelodyNote(
+    destination: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    pan: number,
+    randVal: number
+  ): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+
+    const oscA = ctx.createOscillator();
+    oscA.type = "triangle";
+    oscA.frequency.setValueAtTime(freq, startTime);
+    oscA.detune.setValueAtTime(-2.5, startTime);
+
+    const oscB = ctx.createOscillator();
+    oscB.type = "sine";
+    oscB.frequency.setValueAtTime(freq, startTime);
+    oscB.detune.setValueAtTime(2.5, startTime);
+
+    // 极轻微磁带走带音高漂移（±5.5 cents，0.6~0.9Hz 慢速呼吸）
+    const wowLfo = ctx.createOscillator();
+    wowLfo.type = "sine";
+    wowLfo.frequency.setValueAtTime(0.6 + randVal * 0.3, startTime);
+
+    const wowDepth = ctx.createGain();
+    wowDepth.gain.setValueAtTime(5.5, startTime);
+    wowLfo.connect(wowDepth);
+    wowDepth.connect(oscA.detune);
+    wowDepth.connect(oscB.detune);
+
+    const gainA = ctx.createGain();
+    gainA.gain.setValueAtTime(0.42, startTime);
+
+    const gainB = ctx.createGain();
+    gainB.gain.setValueAtTime(0.62, startTime);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1480, startTime);
+    filter.frequency.exponentialRampToValueAtTime(780, startTime + duration);
+    filter.Q.setValueAtTime(0.75, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.036);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.56,
+      startTime + duration * 0.5
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    oscA.connect(gainA);
+    oscB.connect(gainB);
+    gainA.connect(filter);
+    gainB.connect(filter);
+    filter.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    const stopAt = startTime + duration + 0.06;
+    oscA.start(startTime);
+    oscB.start(startTime);
+    wowLfo.start(startTime);
+    oscA.stop(stopAt);
+    oscB.stop(stopAt);
+    wowLfo.stop(stopAt);
+
+    oscA.onended = () => {
+      oscA.disconnect();
+      oscB.disconnect();
+      wowLfo.disconnect();
+      wowDepth.disconnect();
+      gainA.disconnect();
+      gainB.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
   private playMoodBass(
     destination: AudioNode,
     freq: number,
@@ -1076,7 +2057,10 @@ class VinylAudioEngine {
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, startTime);
     env.gain.linearRampToValueAtTime(peakGain, startTime + 0.04);
-    env.gain.exponentialRampToValueAtTime(peakGain * 0.55, startTime + duration * 0.5);
+    env.gain.exponentialRampToValueAtTime(
+      peakGain * 0.55,
+      startTime + duration * 0.5
+    );
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(filter);
@@ -1132,18 +2116,20 @@ class VinylAudioEngine {
   private playMoodBrush(
     destination: AudioNode,
     startTime: number,
-    peakGain: number
+    peakGain: number,
+    centerFreq = 3100,
+    randVal = 0.5
   ): void {
     if (!this.ctx || !this.noiseBuffer) return;
     const ctx = this.ctx;
-    const duration = 0.09;
+    const duration = 0.095;
 
     const source = ctx.createBufferSource();
     source.buffer = this.noiseBuffer;
 
     const bp = ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.setValueAtTime(3100, startTime);
+    bp.frequency.setValueAtTime(centerFreq, startTime);
     bp.Q.setValueAtTime(1.2, startTime);
 
     const env = ctx.createGain();
@@ -1155,12 +2141,60 @@ class VinylAudioEngine {
     bp.connect(env);
     env.connect(destination);
 
-    source.start(startTime, Math.random() * 0.75, duration + 0.02);
+    source.start(startTime, randVal * 0.75, duration + 0.02);
 
     source.onended = () => {
       source.disconnect();
       bp.disconnect();
       env.disconnect();
+    };
+  }
+
+  private playMoodShaker(
+    destination: AudioNode,
+    startTime: number,
+    peakGain: number,
+    centerFreq: number,
+    pan: number,
+    randVal: number
+  ): void {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const duration = 0.062;
+
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(centerFreq, startTime);
+    bp.Q.setValueAtTime(1.7, startTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peakGain, startTime + 0.01);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    source.connect(bp);
+    bp.connect(env);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      env.connect(panner);
+      panner.connect(destination);
+    } else {
+      env.connect(destination);
+    }
+
+    source.start(startTime, randVal * 0.8, duration + 0.015);
+
+    source.onended = () => {
+      source.disconnect();
+      bp.disconnect();
+      env.disconnect();
+      panner?.disconnect();
     };
   }
 

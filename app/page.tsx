@@ -42,6 +42,7 @@ export default function HomePage() {
   const [isPressing, setIsPressing] = useState(false);
   const [pressError, setPressError] = useState<string | null>(null);
   const [pressedRecord, setPressedRecord] = useState<VinylRecord | null>(null);
+  const [pressedSeedText, setPressedSeedText] = useState<string>("");
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasRef = useRef<VinylGlowCanvasHandle>(null);
@@ -217,9 +218,20 @@ export default function HomePage() {
         return;
       }
 
+      const rawRecord = data as VinylRecord;
+      // 确保压片播放与卡片展示的音频质感严格呼应当前所选模式
+      const alignedRecord: VinylRecord = {
+        ...rawRecord,
+        mood_audio: {
+          ...rawRecord.mood_audio,
+          texture: activeTheme,
+        },
+      };
+
       // 压片成功后移出底层输入框焦点，防止弹窗打开期间误触发打字音效
       textareaRef.current?.blur();
-      setPressedRecord(data as VinylRecord);
+      setPressedSeedText(`${alignedRecord.title}::${text.trim()}`);
+      setPressedRecord(alignedRecord);
     } catch {
       setPressError("网络连接不太稳定，请稍后再试一次。");
     } finally {
@@ -230,6 +242,7 @@ export default function HomePage() {
   const handleCloseVinylModal = useCallback(() => {
     audioEngine.stopMoodLoop(0.45, true);
     setPressedRecord(null);
+    setPressedSeedText("");
     window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
@@ -476,6 +489,7 @@ export default function HomePage() {
       {pressedRecord && (
         <VinylCardModal
           record={pressedRecord}
+          seedText={pressedSeedText}
           onClose={handleCloseVinylModal}
         />
       )}
